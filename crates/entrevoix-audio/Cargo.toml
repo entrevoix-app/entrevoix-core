@@ -10,6 +10,8 @@ license.workspace = true
 entrevoix-core.workspace = true
 async-trait.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
+uuid.workspace = true
 
 [lints]
 workspace = true
