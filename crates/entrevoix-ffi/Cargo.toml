@@ -10,14 +10,30 @@ publish = false
 [lib]
 crate-type = ["lib", "staticlib", "cdylib"]
 
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+# Builds the bindings generator used by scripts/generate-bindings.sh.
+bindgen = ["uniffi/cli"]
+
 [dependencies]
 entrevoix-core.workspace = true
 entrevoix-net.workspace = true
 entrevoix-audio.workspace = true
-uniffi.workspace = true
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+uniffi = { workspace = true, features = ["tokio"] }
+url.workspace = true
+uuid.workspace = true
 
-[build-dependencies]
-uniffi = { workspace = true, features = ["build"] }
+[dev-dependencies]
+entrevoix-core = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true
