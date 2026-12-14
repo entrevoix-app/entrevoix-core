@@ -1,0 +1,15 @@
+[package]
+name = "entrevoix-audio"
+description = "Portable audio processing for Entrevoix: WAV encoding and silence trimming."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+entrevoix-core.workspace = true
+async-trait.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

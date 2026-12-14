@@ -1,0 +1,23 @@
+[package]
+name = "entrevoix-ffi"
+description = "UniFFI bindings exposing the Entrevoix core to Swift, Kotlin and C#."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["lib", "staticlib", "cdylib"]
+
+[dependencies]
+entrevoix-core.workspace = true
+entrevoix-net.workspace = true
+entrevoix-audio.workspace = true
+uniffi.workspace = true
+
+[build-dependencies]
+uniffi = { workspace = true, features = ["build"] }
+
+[lints]
+workspace = true
