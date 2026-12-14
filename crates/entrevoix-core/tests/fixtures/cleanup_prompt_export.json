@@ -1,0 +1,36 @@
+{
+  "format" : "entrevoix.cleanup-prompts",
+  "prompts" : [
+    {
+      "id" : "00000000-0000-0000-0000-000000000010",
+      "instructions" : "Improve writing.",
+      "name" : "Writing",
+      "systemImageName" : "quote.bubble"
+    },
+    {
+      "id" : "00000000-0000-0000-0000-000000000011",
+      "instructions" : "Keep code exact.",
+      "name" : "Code",
+      "systemImageName" : "terminal"
+    },
+    {
+      "id" : "00000000-0000-0000-0000-000000000013",
+      "instructions" : "Corrige l’orthographe.\nGarde le \"tutoiement\" et les accents : é à ç.\tFin\\",
+      "name" : "Écriture “soignée”",
+      "systemImageName" : "quote.bubble"
+    },
+    {
+      "id" : "00000000-0000-0000-0000-000000000014",
+      "instructions" : "Use and\/or, keep https:\/\/example.com\/a\/b as is.",
+      "name" : "Input\/Output",
+      "systemImageName" : "terminal"
+    },
+    {
+      "id" : "00000000-0000-0000-0000-000000000001",
+      "instructions" : "Clean up the transcript without changing its meaning. Correct punctuation, mistakes, and hesitations. Return only the final text.",
+      "name" : "Standard",
+      "systemImageName" : "wand.and.stars"
+    }
+  ],
+  "version" : 1
+}
