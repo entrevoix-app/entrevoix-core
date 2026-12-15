@@ -28,20 +28,20 @@ let package = Package(
             path: "apple/Sources/EntrevoixFFI",
             linkerSettings: [.linkedFramework("Security"), .linkedFramework("CoreFoundation")]
         ),
-        .target(name: "EntrevoixKit", path: "apple/Sources/EntrevoixKit"),
+        .target(name: "EntrevoixKit", dependencies: ["EntrevoixFFI"], path: "apple/Sources/EntrevoixKit"),
         .target(
             name: "EntrevoixAppleKit",
-            dependencies: ["EntrevoixKit"],
+            dependencies: ["EntrevoixKit", "EntrevoixFFI"],
             path: "apple/Sources/EntrevoixAppleKit"
         ),
         .testTarget(
             name: "EntrevoixKitTests",
-            dependencies: ["EntrevoixKit"],
+            dependencies: ["EntrevoixKit", "EntrevoixFFI"],
             path: "apple/Tests/EntrevoixKitTests"
         ),
         .testTarget(
             name: "EntrevoixAppleKitTests",
-            dependencies: ["EntrevoixKit", "EntrevoixAppleKit"],
+            dependencies: ["EntrevoixKit", "EntrevoixAppleKit", "EntrevoixFFI"],
             path: "apple/Tests/EntrevoixAppleKitTests"
         ),
     ]
