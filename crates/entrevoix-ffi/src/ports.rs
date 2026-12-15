@@ -206,7 +206,20 @@ where
     T: Send + 'static,
     E: From<EntrevoixError> + Send + 'static,
 {
+    on_runtime_abortable(task, |_| {}).await
+}
+
+/// `on_runtime`, handing the task's `AbortHandle` to `started` before waiting for it.
+pub(crate) async fn on_runtime_abortable<T, E>(
+    task: impl Future<Output = Result<T, E>> + Send + 'static,
+    started: impl FnOnce(tokio::task::AbortHandle),
+) -> Result<T, E>
+where
+    T: Send + 'static,
+    E: From<EntrevoixError> + Send + 'static,
+{
     let mut handle = AbortOnDrop(RUNTIME.spawn(task));
+    started(handle.0.abort_handle());
     match (&mut handle.0).await {
         Ok(result) => result,
         Err(error) if error.is_panic() => {

@@ -12,7 +12,7 @@ use entrevoix_net::{
 };
 use url::Url;
 
-use crate::ports::{SecretStore, Secrets, on_runtime};
+use crate::ports::{SecretStore, Secrets, on_runtime, on_runtime_abortable};
 use crate::types::EntrevoixError;
 
 /// Why the native half of the login failed (`CodexAuthenticationError` callback cases).
@@ -148,6 +148,7 @@ impl CodexCallbackRequest {
 pub struct CodexAccount {
     pub(crate) vault: Arc<CodexCredentialVault>,
     authenticator: Arc<dyn CodexAuthenticating>,
+    connecting: Mutex<Option<tokio::task::AbortHandle>>,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -164,17 +165,30 @@ impl CodexAccount {
         )
     }
 
-    /// Runs the browser login and stores the credentials. Dropping the future cancels the
-    /// login, which drops the pending `authorize` call.
+    /// Runs the browser login and stores the credentials, cancelling any earlier login.
+    /// Dropping the future or `cancel_connect` cancels it with `Cancelled`, which drops the
+    /// pending `authorize` call. A login that a disconnect overtook saves nothing.
     pub async fn connect(self: Arc<Self>) -> Result<(), EntrevoixError> {
-        on_runtime(async move {
-            let credentials = self.authenticator.connect().await?;
-            Ok(self
-                .vault
-                .save_codex_credentials(Some(&credentials))
-                .await?)
+        self.cancel_connect();
+        let generation = self.vault.generation();
+        let account = self.clone();
+        let task = async move {
+            let credentials = account.authenticator.connect().await?;
+            Ok(account.vault.save_if_generation(&credentials, generation)?)
+        };
+        on_runtime_abortable(task, |handle| {
+            if let Some(previous) = self.connecting().replace(handle) {
+                previous.abort();
+            }
         })
         .await
+    }
+
+    /// Cancels the running `connect`, if any.
+    pub fn cancel_connect(&self) {
+        if let Some(handle) = self.connecting().take() {
+            handle.abort();
+        }
     }
 
     pub async fn is_connected(&self) -> Result<bool, EntrevoixError> {
@@ -182,7 +196,9 @@ impl CodexAccount {
         on_runtime(async move { Ok(vault.read_codex_credentials().await?.is_some()) }).await
     }
 
+    /// Cancels a running `connect` first, then deletes the credentials.
     pub async fn disconnect(&self) -> Result<(), EntrevoixError> {
+        self.cancel_connect();
         let vault = self.vault.clone();
         on_runtime(async move { Ok(vault.save_codex_credentials(None).await?) }).await
     }
@@ -199,7 +215,14 @@ impl CodexAccount {
                 CodexOAuthTokenClient::new(),
             )),
             authenticator,
+            connecting: Mutex::default(),
         }
+    }
+
+    fn connecting(&self) -> std::sync::MutexGuard<'_, Option<tokio::task::AbortHandle>> {
+        self.connecting
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
@@ -320,9 +343,10 @@ mod tests {
         assert!(store.last_saved() == Some(credentials));
     }
 
-    /// Never answers; records when its pending `authorize` future is dropped.
+    /// Never answers; records when `authorize` starts and when its future is dropped.
     #[derive(Default)]
     struct PendingBrowser {
+        started: Arc<AtomicBool>,
         dropped: Arc<AtomicBool>,
     }
 
@@ -342,8 +366,79 @@ mod tests {
             _: String,
         ) -> Result<String, CodexAuthorizationFailure> {
             let _guard = SetOnDrop(self.dropped.clone());
+            self.started.store(true, Ordering::SeqCst);
             std::future::pending().await
         }
+    }
+
+    async fn wait_until(flag: &AtomicBool) {
+        for _ in 0..200 {
+            if flag.load(Ordering::SeqCst) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("timed out");
+    }
+
+    #[tokio::test]
+    async fn cancel_connect_drops_the_pending_authorization_and_saves_nothing() {
+        let browser = Arc::new(PendingBrowser::default());
+        let store = Arc::new(StoreSpy::default());
+        let account = Arc::new(CodexAccount::new(store.clone(), browser.clone()));
+        let connect = tokio::spawn(account.clone().connect());
+        wait_until(&browser.started).await;
+
+        account.cancel_connect();
+        assert!(matches!(
+            connect.await.unwrap(),
+            Err(EntrevoixError::Cancelled)
+        ));
+        wait_until(&browser.dropped).await;
+        assert!(store.saved.lock().unwrap().is_empty());
+    }
+
+    /// Resolves only once `release` is notified.
+    #[derive(Default)]
+    struct GatedAuthenticator {
+        started: AtomicBool,
+        release: tokio::sync::Notify,
+    }
+
+    #[async_trait]
+    impl CodexAuthenticating for GatedAuthenticator {
+        async fn connect(&self) -> Result<CodexCredentials, PortError> {
+            self.started.store(true, Ordering::SeqCst);
+            self.release.notified().await;
+            Ok(CodexCredentials {
+                access_token: "access".into(),
+                refresh_token: "refresh".into(),
+                expires_at: f64::MAX,
+                account_id: None,
+                compute_residency: None,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn an_authorization_resolving_after_disconnect_saves_nothing() {
+        let authenticator = Arc::new(GatedAuthenticator::default());
+        let store = Arc::new(StoreSpy::default());
+        let account = Arc::new(CodexAccount::with_authenticator(
+            store.clone(),
+            authenticator.clone(),
+        ));
+        let connect = tokio::spawn(account.clone().connect());
+        wait_until(&authenticator.started).await;
+
+        account.disconnect().await.unwrap();
+        authenticator.release.notify_one();
+        assert!(matches!(
+            connect.await.unwrap(),
+            Err(EntrevoixError::Cancelled)
+        ));
+        assert!(store.last_saved().is_none());
+        assert!(!account.is_connected().await.unwrap());
     }
 
     #[tokio::test]
