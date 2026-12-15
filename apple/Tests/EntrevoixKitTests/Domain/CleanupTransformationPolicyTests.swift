@@ -46,6 +46,46 @@ struct CleanupTransformationPolicyTests {
         </transcription>
         """)
     }
+
+    @Test func rawTranscriptIsUsedWhenTheResultEchoesThePolicy() {
+        #expect(CleanupTransformationPolicy.shouldUseRawTranscript(
+            result: "  Fix   the PUNCTUATION ",
+            transcript: "bonjour tout le monde",
+            cleanupPolicy: "fix the punctuation"
+        ))
+    }
+
+    @Test func rawTranscriptIsUsedWhenTheResultContainsLongProtectedText() {
+        let system = CleanupTransformationPolicy.englishSystemInstructions
+        #expect(CleanupTransformationPolicy.shouldUseRawTranscript(
+            result: "Sure. \(system)",
+            transcript: "hello",
+            cleanupPolicy: "fix",
+            systemInstructions: system
+        ))
+    }
+
+    @Test func cleanedResultIsKeptWhenItDoesNotLeakInstructions() {
+        #expect(!CleanupTransformationPolicy.shouldUseRawTranscript(
+            result: "Bonjour tout le monde.",
+            transcript: "bonjour tout le monde",
+            cleanupPolicy: "fix the punctuation",
+            systemInstructions: CleanupTransformationPolicy.systemInstructions,
+            input: ""
+        ))
+        // Short protected text inside a longer result is not a leak.
+        #expect(!CleanupTransformationPolicy.shouldUseRawTranscript(
+            result: "Please fix this.", transcript: "please fix this", cleanupPolicy: "fix"
+        ))
+    }
+
+    @Test func protectedTextAlreadyInTheTranscriptIsNotALeak() {
+        #expect(!CleanupTransformationPolicy.shouldUseRawTranscript(
+            result: "Fix the punctuation",
+            transcript: "fix the punctuation",
+            cleanupPolicy: "Fix the punctuation"
+        ))
+    }
 }
 
 private let expectedEnglishSystemInstructions = """

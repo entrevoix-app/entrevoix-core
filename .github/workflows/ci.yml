@@ -42,7 +42,11 @@ jobs:
       - run: swift build -Xswiftc -warnings-as-errors
         env:
           ENTREVOIX_CORE_LOCAL: "1"
-      - run: swift test -Xswiftc -warnings-as-errors
+      - run: swift test -Xswiftc -warnings-as-errors --enable-code-coverage
+        env:
+          ENTREVOIX_CORE_LOCAL: "1"
+      - name: EntrevoixKit line coverage >= 85%
+        run: scripts/check-kit-coverage.sh 85
         env:
           ENTREVOIX_CORE_LOCAL: "1"
 

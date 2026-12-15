@@ -45,4 +45,12 @@ final class UpdateChannelTests: XCTestCase {
         XCTAssertFalse(UpdateChannel.releaseCandidate.requiresConfirmation(beforeChangingFrom: .development))
         XCTAssertFalse(UpdateChannel.stable.requiresConfirmation(beforeChangingFrom: .development))
     }
+
+    func testSparkleChannelNamesAndRiskOrder() {
+        XCTAssertNil(UpdateChannel.stable.sparkleChannelName)
+        XCTAssertEqual(UpdateChannel.releaseCandidate.sparkleChannelName, "rc")
+        XCTAssertEqual(UpdateChannel.development.sparkleChannelName, "dev")
+        XCTAssertEqual(UpdateChannel.allCases.map(\.riskLevel), [0, 1, 2])
+        XCTAssertEqual(UpdateChannel.development.id, .development)
+    }
 }
