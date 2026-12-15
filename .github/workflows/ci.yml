@@ -36,6 +36,8 @@ jobs:
           swift --version
       - uses: dtolnay/rust-toolchain@1.98.1
       - uses: Swatinem/rust-cache@v2
+      - name: EntrevoixKit holds no deleted Swift rule copy
+        run: scripts/check-kit-logic-free.sh
       - run: scripts/build-xcframework.sh
       - name: Committed Swift bindings match the binary
         run: git diff --exit-code apple/Sources/EntrevoixFFI/
