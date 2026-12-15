@@ -11,8 +11,8 @@ final class ProviderConfigurationTests: XCTestCase {
         XCTAssertEqual(legacy.uploadFormat, .wav)
 
         var profile = RemoteProviderProfile.compatible()
-        profile.stt?.uploadFormat = .flac
-        XCTAssertEqual(profile.configuration(for: .stt)?.audioUploadFormat, .flac)
+        profile.stt?.uploadFormat = .m4aAAC
+        XCTAssertEqual(profile.configuration(for: .stt)?.audioUploadFormat, .m4aAAC)
     }
 
     func testNormalizesKnownOpenAIRoutes() {

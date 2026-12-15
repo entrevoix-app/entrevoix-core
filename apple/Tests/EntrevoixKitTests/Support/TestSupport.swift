@@ -420,3 +420,11 @@ func testDictationRequest(cleanup: CleanupPlan?) -> DictationRequest {
         outputMode: .clipboard
     )
 }
+
+/// Stored or legacy preferences bytes, decoded by the core as `UserDefaultsPreferencesStore` does.
+func loadedPreferences(_ data: Data) throws -> AppPreferences {
+    guard case .loaded(let preferences) = StoredPreferences(decoding: data).result else {
+        throw StubError.failure
+    }
+    return preferences
+}

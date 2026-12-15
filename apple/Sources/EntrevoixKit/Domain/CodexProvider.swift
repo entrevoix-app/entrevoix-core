@@ -1,4 +1,5 @@
 import Foundation
+internal import EntrevoixFFI
 
 /// The intentionally small model set exposed by the ChatGPT Codex provider.
 /// Availability is verified by the service at request time because the backend
@@ -13,12 +14,19 @@ public enum CodexModel: String, CaseIterable, Codable, Equatable, Hashable, Send
     case gpt53CodexSpark = "gpt-5.3-codex-spark"
 
     public var id: String { rawValue }
+
+    @usableFromInline static let coreDefault: CodexModel = {
+        guard let model = CodexModel(rawValue: codexModelDefault()) else {
+            preconditionFailure("The core's default Codex model has no Swift case.")
+        }
+        return model
+    }()
 }
 
 public struct CodexProviderProfile: Codable, Equatable, Sendable {
     public var model: CodexModel
 
-    public init(model: CodexModel = .gpt56Luna) {
+    public init(model: CodexModel = CodexModel.coreDefault) {
         self.model = model
     }
 }

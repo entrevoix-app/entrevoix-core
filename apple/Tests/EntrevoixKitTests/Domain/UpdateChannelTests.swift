@@ -18,13 +18,12 @@ final class UpdateChannelTests: XCTestCase {
     }
 
     func testUnknownOrMissingChannelFallsBackToStable() throws {
-        let unknown = try JSONDecoder().decode(
-            AppPreferences.self,
-            from: Data("{\"schemaVersion\":10,\"updateChannel\":\"nightly\"}".utf8)
+        let unknown = try loadedPreferences(
+            Data("{\"schemaVersion\":10,\"updateChannel\":\"nightly\"}".utf8)
         )
         XCTAssertEqual(unknown.updateChannel, .stable)
 
-        let missing = try JSONDecoder().decode(AppPreferences.self, from: Data("{\"schemaVersion\":10}".utf8))
+        let missing = try loadedPreferences(Data("{\"schemaVersion\":10}".utf8))
         XCTAssertEqual(missing.updateChannel, .stable)
         XCTAssertEqual(AppPreferences.currentSchemaVersion, 16)
     }

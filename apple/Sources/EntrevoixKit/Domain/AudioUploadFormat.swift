@@ -6,7 +6,6 @@ import Foundation
 public enum AudioUploadFormat: String, Codable, CaseIterable, Identifiable, Sendable {
     case wav
     case m4aAAC
-    case flac
 
     public var id: Self { self }
 }
