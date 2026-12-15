@@ -54,8 +54,7 @@ actor ControlledTranscriber: LocalSpeechProvider {
     }
 }
 
-/// One cleanup request, read back from the input the core builds with
-/// `CleanupTransformationPolicy`.
+/// One cleanup request, read back from the input the core builds.
 struct CleanupCall: Sendable {
     let text: String
     let prompt: String

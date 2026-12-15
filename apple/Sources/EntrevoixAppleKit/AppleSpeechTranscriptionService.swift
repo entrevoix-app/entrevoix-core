@@ -56,26 +56,16 @@ public actor AppleSpeechResourceManager {
     }
 }
 
-public struct AppleSpeechTranscriptionService: SpeechTranscribing {
+public struct AppleSpeechTranscriptionService: Sendable {
     public let resources: AppleSpeechResourceManager
 
     public init(resources: AppleSpeechResourceManager = AppleSpeechResourceManager()) {
         self.resources = resources
     }
 
-    public func preflight(request: TranscriptionRequest) async throws {
-        guard case .apple(let identifier, _) = request.target else { return }
-        try await preflight(localeIdentifier: identifier)
-    }
-
     func preflight(localeIdentifier identifier: String?) async throws {
         guard SpeechTranscriber.isAvailable else { throw AppleProviderError(capability: .stt, reason: .unsupportedDevice) }
         _ = try await resources.reserve(locale: Locale(identifier: identifier ?? Locale.current.identifier))
-    }
-
-    public func transcribe(audioURL: URL, request: TranscriptionRequest) async throws -> String {
-        guard case .apple(let identifier, let dictionary) = request.target else { throw AppleProviderError(capability: .stt, reason: .missingConfiguration) }
-        return try await transcribe(audioURL: audioURL, localeIdentifier: identifier, dictionary: dictionary)
     }
 
     func transcribe(audioURL: URL, localeIdentifier identifier: String?, dictionary: [String]) async throws -> String {
@@ -105,10 +95,6 @@ public struct AppleSpeechTranscriptionService: SpeechTranscribing {
             await analyzer.cancelAndFinishNow()
             throw error
         }
-    }
-
-    public func transcribe(audioURL: URL, configuration: ProviderConfiguration, apiKey: String, prompt: String?, language: String?) async throws -> String {
-        try await transcribe(audioURL: audioURL, request: TranscriptionRequest(configuration: configuration, apiKey: apiKey, prompt: prompt, language: language, target: .apple(localeIdentifier: language, dictionaryTerms: [])))
     }
 
     private func collectFinalText(from transcriber: SpeechTranscriber) async throws -> String {

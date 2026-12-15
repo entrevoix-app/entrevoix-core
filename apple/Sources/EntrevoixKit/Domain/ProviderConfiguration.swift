@@ -53,34 +53,9 @@ public struct ProviderConfiguration: Codable, Equatable, Sendable, Identifiable 
         audioUploadFormat = try container.decodeIfPresent(AudioUploadFormat.self, forKey: .audioUploadFormat) ?? .wav
     }
 
-    public var endpointURL: URL? {
-        let base = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        let suffix = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard var components = URLComponents(string: base), components.scheme == "https" || components.scheme == "http" else { return nil }
-        var basePath = components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let normalizedSuffix = suffix.lowercased()
-        let knownOpenAIRoute = ["audio/transcriptions", "responses", "chat/completions"].contains(normalizedSuffix)
-        if knownOpenAIRoute, basePath.split(separator: "/").contains("v1") == false, basePath.hasSuffix(suffix) == false {
-            basePath = basePath.isEmpty ? "v1" : "\(basePath)/v1"
-        }
-        if basePath.hasSuffix(suffix) == false {
-            basePath = basePath.isEmpty ? suffix : "\(basePath)/\(suffix)"
-        }
-        components.path = "/" + basePath
-        return components.url
-    }
 }
 
 public extension ProviderConfiguration {
     static let openAITranscription = ProviderConfiguration(name: "OpenAI STT", baseURL: "https://api.openai.com/v1", path: "audio/transcriptions", model: "gpt-transcribe")
     static let openAIResponses = ProviderConfiguration(name: "OpenAI TTT", baseURL: "https://api.openai.com/v1", path: "responses", model: "gpt-5-mini")
-    static func codexResponses(model: CodexModel) -> ProviderConfiguration {
-        ProviderConfiguration(
-            name: "OpenAI (Codex)",
-            baseURL: "https://chatgpt.com/backend-api/codex",
-            path: "responses",
-            model: model.rawValue,
-            authentication: .none
-        )
-    }
 }

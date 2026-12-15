@@ -189,8 +189,6 @@ final class PersistenceAndLoggingTests: XCTestCase {
     func testTranscriptionLanguageCodesAndLegacyMigration() throws {
         XCTAssertEqual(TranscriptionLanguage.french.apiCode, "fr")
         XCTAssertNil(TranscriptionLanguage.automatic.apiCode)
-        XCTAssertEqual(TranscriptionLanguage(legacyCode: "fr-FR"), .french)
-        XCTAssertEqual(TranscriptionLanguage(legacyCode: "unknown"), .automatic)
 
         let migrated = try loadedPreferences(
             Data("{\"schemaVersion\":6,\"sttPrompt\":\"legacy context\",\"dictationDictionary\":[\"  Symfony \",\"CapRover\",\"Symfony\",\"  \"],\"sttLanguage\":\"de-DE\",\"sttFavoriteLanguages\":[\"fr\",\"fr\",\"automatic\",\"invalid\",\"en\"]}".utf8)

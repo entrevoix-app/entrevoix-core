@@ -114,7 +114,7 @@ public struct RemoteProviderProfile: Codable, Equatable, Sendable, Identifiable 
         self.timeout = timeout
         self.stt = stt
         self.ttt = ttt
-        normalizeFixedOpenAIFields()
+        normalizeFixedProviderFields()
     }
 
     public static func openAI(id: UUID = UUID(), name: String = "OpenAI") -> Self {
@@ -141,11 +141,6 @@ public struct RemoteProviderProfile: Codable, Equatable, Sendable, Identifiable 
         self = FFIJSON.transform(self) {
             try remoteProviderValidated(profileJson: $0, apiKey: "", existingNames: []).normalizedProfileJson
         }
-    }
-
-    /// Compatibility name retained for existing clients.
-    public mutating func normalizeFixedOpenAIFields() {
-        normalizeFixedProviderFields()
     }
 
     public func configuration(for capability: ProviderCapability) -> ProviderConfiguration? {
@@ -272,18 +267,7 @@ public extension RemoteProviderProfile {
         guard let validation = try? remoteProviderValidated(
             profileJson: FFIJSON.encode(self), apiKey: apiKey, existingNames: existingNames
         ) else { return [.invalidEndpoint] }
-        return validation.issues.map {
-            switch $0 {
-            case .missingName: .missingName
-            case .duplicateName: .duplicateName
-            case .invalidEndpoint: .invalidEndpoint
-            case .missingCapability: .missingCapability
-            case .missingRoute: .missingRoute
-            case .missingModel: .missingModel
-            case .missingHeaderName: .missingHeaderName
-            case .missingApiKey: .missingAPIKey
-            }
-        }
+        return validation.issues.map(ProviderValidationIssue.init(bridging:))
     }
 }
 
@@ -291,11 +275,10 @@ public extension ProviderConfiguration {
     /// Compatibility validation for schema-8 request paths. New catalogue drafts
     /// should use `RemoteProviderProfile.validationIssues` instead.
     func validationIssues(apiKey: String) -> [ProviderValidationIssue] {
-        var issues: [ProviderValidationIssue] = []
-        if endpointURL == nil { issues.append(.invalidEndpoint) }
-        if model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { issues.append(.missingModel) }
-        if authentication == .apiKey, customHeaderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { issues.append(.missingHeaderName) }
-        if authentication != .none, apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { issues.append(.missingAPIKey) }
-        return issues
+        // A configuration the core cannot read is never usable.
+        guard let issues = try? providerConfigurationValidationIssues(
+            configurationJson: FFIJSON.encode(self), apiKey: apiKey
+        ) else { return [.invalidEndpoint] }
+        return issues.map(ProviderValidationIssue.init(bridging:))
     }
 }

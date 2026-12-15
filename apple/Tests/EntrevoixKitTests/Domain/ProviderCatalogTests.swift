@@ -60,12 +60,7 @@ struct ProviderCatalogTests {
         #expect(AuthenticationMode.none.id == .none)
     }
 
-    @Test func codexConfigurationUsesTheChatGPTBackendWithoutAuthentication() {
-        let configuration = ProviderConfiguration.codexResponses(model: .gpt55)
-        #expect(configuration.baseURL == "https://chatgpt.com/backend-api/codex")
-        #expect(configuration.path == "responses")
-        #expect(configuration.model == "gpt-5.5")
-        #expect(configuration.authentication == .none)
+    @Test func codexModelIDIsItsRawValue() {
         #expect(CodexModel.gpt55.id == "gpt-5.5")
     }
 }

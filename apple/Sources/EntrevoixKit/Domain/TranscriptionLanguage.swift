@@ -30,18 +30,4 @@ public enum TranscriptionLanguage: String, CaseIterable, Codable, Identifiable, 
     public static var selectableCases: [Self] {
         allCases.filter { $0 != .automatic }
     }
-
-    public init(legacyCode: String) {
-        let normalized = legacyCode
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-            .replacingOccurrences(of: "_", with: "-")
-        let baseCode = normalized.split(separator: "-").first.map(String.init) ?? normalized
-
-        if normalized == Self.automatic.rawValue || normalized.isEmpty {
-            self = .automatic
-        } else {
-            self = Self(rawValue: baseCode) ?? .automatic
-        }
-    }
 }

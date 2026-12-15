@@ -14,15 +14,6 @@ public enum UpdateChannel: String, CaseIterable, Codable, Equatable, Hashable, S
         updateChannelSparkleName(channel: core)
     }
 
-    /// Higher values represent less conservative update choices.
-    public var riskLevel: Int {
-        switch self {
-        case .stable: 0
-        case .releaseCandidate: 1
-        case .development: 2
-        }
-    }
-
     public func requiresConfirmation(beforeChangingFrom current: Self) -> Bool {
         updateChannelRequiresConfirmation(channel: core, current: current.core)
     }

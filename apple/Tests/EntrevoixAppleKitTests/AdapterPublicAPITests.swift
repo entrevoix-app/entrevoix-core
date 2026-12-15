@@ -1,3 +1,4 @@
+import EntrevoixFFI
 import Foundation
 import Testing
 import EntrevoixAppleKit
@@ -5,8 +6,10 @@ import EntrevoixKit
 
 @Test
 func sharedAdaptersExposeConsumerConstructors() {
-    let appleTranscriber: any SpeechTranscribing = AppleSpeechTranscriptionService()
-    let appleCleaner: any TextCleaning = AppleFoundationCleanupService()
+    let appleTranscriber: any LocalSpeechProvider = AppleSpeechLocalProvider(
+        service: AppleSpeechTranscriptionService(resources: AppleSpeechResourceManager())
+    )
+    let appleCleaner: any LocalCleanupProvider = AppleFoundationLocalProvider()
     let trimmer: any AudioCaptureTrimming = AppleSpeechAudioCaptureTrimmer()
     let trimmingResources: any AudioCaptureTrimmingResourceManaging = AppleSpeechAudioCaptureTrimmingResourceManager()
     let preferences: any PreferencesStoring = UserDefaultsPreferencesStore(
