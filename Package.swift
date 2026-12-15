@@ -1,0 +1,29 @@
+// swift-tools-version: 6.2
+
+import PackageDescription
+
+// Set by the release workflow; empty until the first release.
+let releaseURL = ""
+let releaseChecksum = ""
+
+// ENTREVOIX_CORE_LOCAL=1 uses the framework built by scripts/build-xcframework.sh.
+let binary: Target =
+    releaseURL.isEmpty || Context.environment["ENTREVOIX_CORE_LOCAL"] == "1"
+    ? .binaryTarget(name: "EntrevoixCoreFFI", path: "target/apple/EntrevoixCoreFFI.xcframework")
+    : .binaryTarget(name: "EntrevoixCoreFFI", url: releaseURL, checksum: releaseChecksum)
+
+let package = Package(
+    name: "entrevoix-core",
+    platforms: [.macOS(.v26)],
+    products: [
+        .library(name: "EntrevoixFFI", targets: ["EntrevoixFFI"])
+    ],
+    targets: [
+        binary,
+        .target(
+            name: "EntrevoixFFI",
+            dependencies: ["EntrevoixCoreFFI"],
+            path: "apple/Sources/EntrevoixFFI"
+        ),
+    ]
+)
