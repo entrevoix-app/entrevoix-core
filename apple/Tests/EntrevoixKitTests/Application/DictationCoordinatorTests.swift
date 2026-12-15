@@ -167,6 +167,8 @@ final class DictationCoordinatorTests: XCTestCase {
 
         XCTAssertEqual(context.coordinator.state, .error(.microphonePermissionDenied))
         XCTAssertTrue(context.logs.entries.last?.message.hasPrefix("Error: Microphone access") == true)
+        context.coordinator.startRecording()
+        XCTAssertNotEqual(context.coordinator.state, .requestingPermission)
         context.coordinator.dismissError()
         XCTAssertEqual(context.coordinator.state, .idle)
         context.coordinator.dismissError()

@@ -61,6 +61,8 @@ public final class DictationCoordinator {
     }
 
     public func startRecording() {
+        // The vendored contract: only idle starts; the core would dismiss an error first.
+        guard state == .idle else { return }
         core.startRecording()
     }
 
