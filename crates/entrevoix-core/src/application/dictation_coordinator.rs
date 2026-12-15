@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use unicode_segmentation::UnicodeSegmentation;
 use uuid::Uuid;
 
 use super::runtime::{CoordinatorRuntime, Isolation, TaskHandle, lock};
@@ -691,7 +692,7 @@ impl Shared {
             guard_active!(self, session_id, Ok(()));
             self.log(&format!(
                 "Received {} chars transcription",
-                text.chars().count()
+                text.graphemes(true).count()
             ));
         }
         let mut final_text = text.clone();
@@ -736,7 +737,7 @@ impl Shared {
                             guard_active!(self, session_id, Ok(()));
                             self.log(&format!(
                                 "Received {} chars enhanced transcription",
-                                enhanced_text.chars().count()
+                                enhanced_text.graphemes(true).count()
                             ));
                             final_text = enhanced_text;
                         }
