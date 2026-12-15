@@ -748,6 +748,30 @@ async fn codex_credential_vault_uses_dedicated_keychain_item_and_deletes_it() {
     );
 }
 
+#[tokio::test]
+async fn codex_credential_vault_drops_a_login_saved_after_a_newer_save() {
+    let store = Arc::new(MemorySecretStore::default());
+    let vault = CodexCredentialVault::new(store.clone(), CodexOAuthTokenClient::new());
+    let credentials = credentials(DISTANT_FUTURE);
+
+    let stale = vault.generation();
+    vault.save_codex_credentials(None).await.unwrap();
+    assert_eq!(
+        vault.save_if_generation(&credentials, stale),
+        Err(PortError::Cancelled)
+    );
+    assert_eq!(vault.read_codex_credentials().await.unwrap(), None);
+    assert!(store.item.lock().unwrap().is_none());
+
+    vault
+        .save_if_generation(&credentials, vault.generation())
+        .unwrap();
+    assert_eq!(
+        vault.read_codex_credentials().await.unwrap(),
+        Some(credentials)
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn codex_credential_vault_refreshes_expired_credentials_and_persists_them() {
     let server = TestServer::start(|_| {
