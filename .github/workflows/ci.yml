@@ -33,16 +33,9 @@ jobs:
       - run: swift build -Xswiftc -warnings-as-errors
         env:
           ENTREVOIX_CORE_LOCAL: "1"
-      - name: swift test
+      - run: swift test -Xswiftc -warnings-as-errors
         env:
           ENTREVOIX_CORE_LOCAL: "1"
-        # `swift test` fails with "no tests found" until the package has a test target.
-        run: |
-          if swift package dump-package | jq -e '.targets[] | select(.type == "test")' >/dev/null; then
-            swift test
-          else
-            echo "No Swift test targets yet."
-          fi
 
   coverage:
     runs-on: ubuntu-latest
