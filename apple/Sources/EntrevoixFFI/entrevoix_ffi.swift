@@ -7486,6 +7486,10 @@ public enum DictationEvent: Equatable, Hashable {
      * FFI-only: an active session was cancelled (Swift plays `recordingCancelled`).
      */
     case recordingCancelled
+    /**
+     * FFI-only: the core's `on_processing_finished`, sent after `SessionEnded`.
+     */
+    case processingFinished
 
 
 
@@ -7524,6 +7528,8 @@ public struct FfiConverterTypeDictationEvent: FfiConverterRustBuffer {
         case 7: return .sessionEnded
         
         case 8: return .recordingCancelled
+        
+        case 9: return .processingFinished
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -7567,6 +7573,10 @@ public struct FfiConverterTypeDictationEvent: FfiConverterRustBuffer {
         
         case .recordingCancelled:
             writeInt(&buf, Int32(8))
+        
+        
+        case .processingFinished:
+            writeInt(&buf, Int32(9))
         
         }
     }

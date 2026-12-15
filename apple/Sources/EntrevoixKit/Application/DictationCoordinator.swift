@@ -25,8 +25,6 @@ public final class DictationCoordinator {
 
     /// Shared with the connection test, which uses its session arbiter.
     let core: EntrevoixFFI.DictationCoordinator
-    /// Whether the current session reached transcription, for `onProcessingFinished`.
-    private var isProcessing = false
 
     public convenience init(dependencies: DictationDependencies) {
         self.init(dependencies: dependencies, clock: nil, sleep: nil)
@@ -75,7 +73,6 @@ public final class DictationCoordinator {
     }
 
     public func cancelRecording() {
-        isProcessing = false
         core.cancelRecording()
     }
 
@@ -84,7 +81,6 @@ public final class DictationCoordinator {
     }
 
     fileprivate func receive(_ snapshot: EntrevoixFFI.DictationSnapshot) {
-        if snapshot.state == .transcribing { isProcessing = true }
         onSnapshot?(DictationSnapshot(bridging: snapshot))
     }
 
@@ -108,24 +104,14 @@ public final class DictationCoordinator {
         case .providerUnavailable(let capability, let reason):
             onEvent?(.providerUnavailable(capability: .init(bridging: capability), reason: .init(bridging: reason)))
         case .sessionEnded:
-            // shortcut: the FFI has no processing-finished event, so it is inferred: a session
-            // that reached transcription and was not cancelled or found no speech. Add an FFI
-            // event if another early exit appears in the core.
-            let finished = isProcessing && state != .error(.noSpeechDetected)
-            isProcessing = false
             onEvent?(.sessionEnded)
-            if finished, state == .idle || state.isError { onProcessingFinished?() }
+        case .processingFinished:
+            // The core decides, after `sessionEnded`; reading `state` here would race a restart.
+            onProcessingFinished?()
         case .recordingCancelled:
             // The shell already plays the cancel sound when it cancels.
             break
         }
-    }
-}
-
-private extension DictationState {
-    var isError: Bool {
-        if case .error = self { return true }
-        return false
     }
 }
 

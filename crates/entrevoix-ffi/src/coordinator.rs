@@ -187,6 +187,14 @@ impl DictationCoordinator {
                 this.handle(event);
             }
         })));
+        let weak = Arc::downgrade(&coordinator);
+        coordinator
+            .inner
+            .set_on_processing_finished(Some(Arc::new(move || {
+                if let Some(presenter) = Weak::upgrade(&weak).and_then(|this| this.presenter()) {
+                    presenter.on_event(DictationEvent::ProcessingFinished);
+                }
+            })));
         coordinator
             .inner
             .set_on_snapshot(Some(Arc::new(move |snapshot| {
@@ -199,6 +207,7 @@ impl DictationCoordinator {
     pub fn close(&self) {
         self.inner.cancel_recording();
         self.inner.set_on_event(None);
+        self.inner.set_on_processing_finished(None);
         self.inner.set_on_snapshot(None);
         self.presenter
             .lock()
@@ -704,6 +713,10 @@ mod tests {
                 })
         );
         assert_eq!(coordinator.snapshot().state, DictationState::Idle);
+        assert!(fake.events.lock().unwrap().ends_with(&[
+            DictationEvent::SessionEnded,
+            DictationEvent::ProcessingFinished
+        ]));
     }
 
     #[test]
@@ -733,6 +746,13 @@ mod tests {
                 .lock()
                 .unwrap()
                 .contains(&"Recording discarded: less than 250 ms".to_owned())
+        );
+        assert!(
+            !fake
+                .events
+                .lock()
+                .unwrap()
+                .contains(&DictationEvent::ProcessingFinished)
         );
 
         fake.events.lock().unwrap().clear();

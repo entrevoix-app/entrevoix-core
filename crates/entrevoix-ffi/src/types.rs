@@ -429,6 +429,8 @@ pub enum DictationEvent {
     SessionEnded,
     /// FFI-only: an active session was cancelled (Swift plays `recordingCancelled`).
     RecordingCancelled,
+    /// FFI-only: the core's `on_processing_finished`, sent after `SessionEnded`.
+    ProcessingFinished,
 }
 
 impl From<app::DictationEvent> for DictationEvent {
