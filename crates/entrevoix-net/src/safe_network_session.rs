@@ -102,10 +102,12 @@ fn response_too_large() -> PortError {
     PortError::unloggable("The requested resource exceeds the maximum size allowed.")
 }
 
-/// `Url` already lowercases the scheme and host of http(s) URLs.
+/// `Url` lowercases every scheme but only http(s) hosts, so hosts compare case-insensitively
+/// like Swift `SameOriginPolicy`.
 pub(crate) fn allows_redirect(original: &Url, redirected: &Url) -> bool {
     original.scheme() == redirected.scheme()
-        && original.host_str() == redirected.host_str()
+        && original.host_str().map(str::to_lowercase)
+            == redirected.host_str().map(str::to_lowercase)
         && original.port_or_known_default() == redirected.port_or_known_default()
 }
 
@@ -166,6 +168,38 @@ mod tests {
             "http://127.0.0.1:8080/a",
             "http://127.0.0.1:8081/a"
         ));
+    }
+
+    // Swift: NetworkSafetyTests.swift:7 testSameOriginPolicyAcceptsCaseAndImplicitPorts
+    #[test]
+    fn same_origin_policy_accepts_case_and_implicit_ports() {
+        assert!(allows(
+            "HTTPS://EXAMPLE.com/path",
+            "https://example.COM:443/other"
+        ));
+        assert!(allows(
+            "http://example.com:80/path",
+            "http://example.com/other"
+        ));
+        assert!(allows(
+            "custom://example.com/path",
+            "CUSTOM://EXAMPLE.COM/other"
+        ));
+    }
+
+    // Swift: NetworkSafetyTests.swift:22 testSameOriginPolicyRejectsSchemeHostAndPortChanges
+    #[test]
+    fn same_origin_policy_rejects_scheme_host_and_port_changes() {
+        for redirected in [
+            "http://example.com/path",
+            "https://other.example.com/path",
+            "https://example.com:444/path",
+        ] {
+            assert!(
+                !allows("https://example.com/path", redirected),
+                "{redirected}"
+            );
+        }
     }
 
     #[test]

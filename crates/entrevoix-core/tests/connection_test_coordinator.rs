@@ -10,16 +10,16 @@ use entrevoix_core::application::{
     TranscriptionRequest,
 };
 use entrevoix_core::domain::{
-    AudioInputDeviceReference, AudioInputSelection, PortError, ProviderConfiguration,
-    ProviderValidationIssue,
+    AudioInputDeviceReference, AudioInputSelection, AudioInputStartResult, PortError,
+    ProviderConfiguration, ProviderValidationIssue,
 };
 use entrevoix_core::ports::{
     AudioCaptureTrimResult, MicrophonePermissionRequesting, SessionArbitrating, SessionKind,
 };
 use entrevoix_core::test_support::{
-    ControlledCaptureTrimmer, ControlledTranscriber, NeverSleeper, PendingPermissionProvider,
-    PermissionSpy, RecorderSpy, TestClock, TestLogStore, TranscriberSpy, stub_error,
-    temporary_audio_file, test_runtime, test_stt_configuration, wait_until,
+    AudioCaptureTrimmerSpy, ControlledCaptureTrimmer, ControlledTranscriber, NeverSleeper,
+    PendingPermissionProvider, PermissionSpy, RecorderSpy, TestClock, TestLogStore, TranscriberSpy,
+    stub_error, temporary_audio_file, test_runtime, test_stt_configuration, wait_until,
 };
 
 const SYSTEM_DEFAULT: AudioInputSelection = AudioInputSelection::SystemDefault;
@@ -887,4 +887,221 @@ async fn terminal_cleanup() {
         assert_lease_available(&fixture.arbiter);
         fixture.remove_files();
     }
+}
+
+// App `Features/ConnectionTestCoordinatorTests.swift`: no session arbiter, as in Swift.
+
+struct AppFixture {
+    recorder: Arc<RecorderSpy>,
+    transcriber: Arc<TranscriberSpy>,
+    log: Arc<TestLogStore>,
+    clock: Arc<TestClock>,
+    coordinator: ConnectionTestCoordinator,
+    events: Events,
+}
+
+impl AppFixture {
+    fn new(
+        permission: bool,
+        transcription: Result<String, PortError>,
+        trimmer: Option<Arc<AudioCaptureTrimmerSpy>>,
+    ) -> Self {
+        let recorder = Arc::new(RecorderSpy::default());
+        let transcriber = Arc::new(TranscriberSpy::new(transcription));
+        let log = Arc::new(TestLogStore::default());
+        let clock = Arc::new(TestClock::default());
+        let permissions = PermissionSpy::default();
+        *permissions.permission.lock().unwrap() = permission;
+        let mut dependencies = ConnectionTestDependencies::new(
+            recorder.clone(),
+            Arc::new(permissions),
+            transcriber.clone(),
+            log.clone(),
+        );
+        if let Some(trimmer) = trimmer {
+            dependencies.audio_capture_trimmer = trimmer;
+        }
+        let coordinator = ConnectionTestCoordinator::new(
+            dependencies,
+            test_runtime(clock.clone(), Arc::new(NeverSleeper)),
+        );
+        let events = Events::default();
+        coordinator.set_on_event(Some(recorder_events(&events)));
+        Self {
+            recorder,
+            transcriber,
+            log,
+            clock,
+            coordinator,
+            events,
+        }
+    }
+
+    fn logged(&self, predicate: impl Fn(&str) -> bool) -> bool {
+        self.log
+            .entries()
+            .iter()
+            .any(|entry| predicate(&entry.message))
+    }
+
+    /// Records for one second, then finishes with `request`.
+    async fn record_and_finish(&self, request: TranscriptionRequest) {
+        let url = audio_file();
+        self.recorder.state().stop_url = Some(url);
+        self.coordinator.start(None, SYSTEM_DEFAULT, true, false);
+        wait_until("recording", || {
+            self.coordinator.state() == ConnectionTestState::Recording
+        })
+        .await;
+        self.clock.advance(1.0);
+        self.coordinator.finish(Some(request));
+        wait_until("finished", || self.coordinator.state().is_inactive()).await;
+    }
+}
+
+fn stt_request(
+    api_key: &str,
+    prompt: Option<&str>,
+    language: Option<&str>,
+) -> TranscriptionRequest {
+    TranscriptionRequest::new(
+        test_stt_configuration(),
+        api_key,
+        prompt.map(Into::into),
+        language.map(Into::into),
+    )
+}
+
+// Swift: ConnectionTestCoordinatorTests.swift:213 testInvalidConfigurationFailsBeforePermissionOrCapture
+#[tokio::test]
+async fn invalid_configuration_fails_before_permission_or_capture() {
+    let fixture = AppFixture::new(true, Ok("ok".into()), None);
+    let request = TranscriptionRequest::new(
+        ProviderConfiguration::new("Invalid", "", "responses", ""),
+        "",
+        None,
+        None,
+    );
+
+    fixture
+        .coordinator
+        .start(Some(request), SYSTEM_DEFAULT, true, false);
+
+    assert_eq!(
+        fixture.coordinator.state(),
+        ConnectionTestState::Failed(ConnectionTestFailure::InvalidConfiguration(vec![
+            ProviderValidationIssue::InvalidEndpoint,
+            ProviderValidationIssue::MissingModel,
+            ProviderValidationIssue::MissingApiKey,
+        ]))
+    );
+    assert_eq!(fixture.recorder.state().start_count, 0);
+    assert_eq!(fixture.recorder.state().cancel_count, 0);
+}
+
+// Swift: ConnectionTestCoordinatorTests.swift:232 testPermissionDeniedProducesTypedFailureAndEvent
+#[tokio::test]
+async fn permission_denied_produces_typed_failure_and_event() {
+    let fixture = AppFixture::new(false, Ok("ok".into()), None);
+
+    fixture.coordinator.start(None, SYSTEM_DEFAULT, true, false);
+    wait_until("permission failure", || {
+        fixture.coordinator.state().is_inactive()
+    })
+    .await;
+
+    assert_eq!(
+        fixture.coordinator.state(),
+        ConnectionTestState::Failed(ConnectionTestFailure::MicrophonePermissionDenied)
+    );
+    assert_eq!(
+        *fixture.events.lock().unwrap(),
+        [ConnectionTestEvent::Failed]
+    );
+    assert!(fixture.logged(|message| message.contains("Microphone access was denied")));
+}
+
+// Swift: ConnectionTestCoordinatorTests.swift:256 testConnectionTestForwardsSelectedAudioInputAndLogsFallback
+#[tokio::test]
+async fn connection_test_forwards_selected_audio_input_and_logs_fallback() {
+    let fixture = AppFixture::new(true, Ok("ok".into()), None);
+    fixture.recorder.state().start_result = AudioInputStartResult::FellBackToSystemDefault;
+    let input = AudioInputSelection::Device(AudioInputDeviceReference {
+        uid: "usb-mic".into(),
+        name: "USB Microphone".into(),
+    });
+
+    fixture.coordinator.start(None, input.clone(), true, false);
+    wait_until("recording", || {
+        fixture.coordinator.state() == ConnectionTestState::Recording
+    })
+    .await;
+
+    assert_eq!(fixture.recorder.state().started_inputs, [input]);
+    assert!(fixture.logged(|message| {
+        message == "Selected microphone unavailable; using the macOS default input."
+    }));
+    fixture.coordinator.cancel();
+}
+
+// Swift: ConnectionTestCoordinatorTests.swift:278 testSuccessfulConnectionForwardsRequestAndCleansCapture
+#[tokio::test]
+async fn successful_connection_forwards_request_and_cleans_capture() {
+    let fixture = AppFixture::new(true, Ok("verified".into()), None);
+
+    fixture
+        .record_and_finish(stt_request("secret", Some("prompt"), Some("fr")))
+        .await;
+
+    assert_eq!(fixture.coordinator.state(), succeeded(8));
+    let calls = fixture.transcriber.calls();
+    assert_eq!(calls[0].api_key, "secret");
+    assert_eq!(calls[0].prompt.as_deref(), Some("prompt"));
+    assert_eq!(calls[0].language.as_deref(), Some("fr"));
+    assert_eq!(fixture.recorder.state().delete_count, 1);
+    assert_eq!(
+        *fixture.events.lock().unwrap(),
+        [
+            ConnectionTestEvent::RecordingStarted,
+            ConnectionTestEvent::RecordingStopped,
+            ConnectionTestEvent::Succeeded
+        ]
+    );
+}
+
+// Swift: ConnectionTestCoordinatorTests.swift:318 testNoSpeechCaptureDoesNotReachTheConnectionTestTranscriber
+#[tokio::test]
+async fn no_speech_capture_does_not_reach_the_connection_test_transcriber() {
+    let trimmer = Arc::new(AudioCaptureTrimmerSpy::new(
+        AudioCaptureTrimResult::NoSpeechDetected,
+    ));
+    let fixture = AppFixture::new(true, Ok("ok".into()), Some(trimmer.clone()));
+
+    fixture
+        .record_and_finish(stt_request("secret", None, Some("fr")))
+        .await;
+
+    assert_eq!(
+        fixture.coordinator.state(),
+        ConnectionTestState::Failed(ConnectionTestFailure::NoSpeechDetected)
+    );
+    assert_eq!(trimmer.calls().len(), 1);
+    assert!(fixture.transcriber.calls().is_empty());
+    assert_eq!(fixture.recorder.state().delete_count, 1);
+}
+
+// Swift: ConnectionTestCoordinatorTests.swift:347 testTranscriptionFailureIsTypedAndSafe
+// The Rust stub error's visible message is "Visible failure" (Swift: "Visible app failure").
+#[tokio::test]
+async fn transcription_failure_is_typed_and_safe() {
+    let fixture = AppFixture::new(true, Err(stub_error()), None);
+
+    fixture.record_and_finish(stt_request("", None, None)).await;
+
+    assert_eq!(
+        fixture.coordinator.state(),
+        ConnectionTestState::Failed(ConnectionTestFailure::TranscriptionFailed {
+            message: "Visible failure".into(),
+        })
+    );
 }

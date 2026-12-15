@@ -1782,6 +1782,7 @@ async fn assert_reentrant_completion(boundary: &'static str, outcome: &str, froz
     remove(&[&original, &replacement, &trimmed]);
 }
 
+// Rust-only: no Swift counterpart; FFI callers drive the coordinator off the UI thread.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn coordinator_can_be_driven_from_a_foreign_thread() {
     let recorder = Arc::new(RecorderSpy::default());
