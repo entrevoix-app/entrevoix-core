@@ -6,9 +6,10 @@ use async_trait::async_trait;
 use entrevoix_core::domain::PortError;
 use entrevoix_core::ports::{CodexAuthenticating, CodexCredentialsStoring};
 use entrevoix_net::{
-    CodexAuthenticationError, CodexAuthorizationBrowsing, CodexBrowserAuthenticator,
-    CodexCallbackDecision, CodexCallbackHeaderResult, CodexCallbackHeaders, CodexCallbackParser,
-    CodexCredentialVault, CodexOAuthTokenClient, CodexProtocol,
+    CODEX_CREDENTIALS_SECRET_ID, CodexAuthenticationError, CodexAuthorizationBrowsing,
+    CodexBrowserAuthenticator, CodexCallbackDecision, CodexCallbackHeaderResult,
+    CodexCallbackHeaders, CodexCallbackParser, CodexCredentialVault, CodexOAuthTokenClient,
+    CodexProtocol,
 };
 use url::Url;
 
@@ -85,6 +86,12 @@ impl CodexAuthorizationBrowsing for Browser {
 #[uniffi::export]
 pub fn codex_callback_port() -> u16 {
     CodexProtocol::CALLBACK_PORT
+}
+
+/// The secret-store id holding the Codex credentials JSON, as an uppercase UUID.
+#[uniffi::export]
+pub fn codex_credentials_secret_id() -> String {
+    CODEX_CREDENTIALS_SECRET_ID.to_string().to_uppercase()
 }
 
 /// What the listener does after reading from one callback connection.
@@ -206,6 +213,14 @@ impl CodexAccount {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn credentials_secret_id_is_the_uppercase_vault_key() {
+        assert_eq!(
+            codex_credentials_secret_id(),
+            "636F6465-782D-6F61-7574-680000000001"
+        );
+    }
 
     #[test]
     fn callback_request_reads_until_the_head_is_complete() {

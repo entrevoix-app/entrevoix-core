@@ -65,7 +65,12 @@ impl Context {
 
     /// Invalid stored JSON falls back to defaults, like a store recovery.
     fn preferences(&self) -> AppPreferences {
-        serde_json::from_str(&self.services.preferences.preferences_json()).unwrap_or_default()
+        serde_json::from_str(&self.services.preferences.preferences_json()).unwrap_or_else(|_| {
+            // Never log the serde error: it can quote the payload.
+            self.logger
+                .log("Error: the preferences JSON did not decode; using defaults.");
+            AppPreferences::default()
+        })
     }
 
     /// Swift `apiKey(for:)`: a missing or unreadable secret is an empty key.
@@ -605,6 +610,20 @@ mod tests {
         );
         coordinator.dismiss_error();
         assert_eq!(coordinator.snapshot().state, DictationState::Idle);
+    }
+
+    #[test]
+    fn undecodable_preferences_are_logged_without_their_contents() {
+        let fake = Arc::new(Fake::default());
+        *fake.preferences.lock().unwrap() = "{\"secret\":".into();
+        let context = Context::new(services(&fake));
+        assert_eq!(context.preferences(), AppPreferences::default());
+        let logs = fake.logs.lock().unwrap();
+        assert_eq!(
+            logs.as_slice(),
+            ["Error: the preferences JSON did not decode; using defaults."]
+        );
+        assert!(!logs[0].contains("secret"));
     }
 
     fn openai_preferences(trigger_mode: TriggerMode) -> String {

@@ -7,11 +7,11 @@ use uuid::Uuid;
 
 use super::json::present;
 use super::{
-    AudioInputSelection, CleanupApiFormat, CleanupFailurePolicy, CleanupPrompt, CleanupPromptMode,
-    CleanupTransformationSelection, CleanupWorkflow, InterfaceLanguage, OutputMode,
-    ProviderCapability, ProviderCatalogEntry, ProviderConfiguration, ProviderIdentifier,
-    RemoteProviderKind, RemoteProviderProfile, SttCapability, TranscriptionLanguage, TriggerMode,
-    TttCapability, UpdateChannel,
+    AudioInputSelection, CleanupApiFormat, CleanupFailurePolicy, CleanupLibrary, CleanupPrompt,
+    CleanupPromptMode, CleanupTransformationSelection, CleanupWorkflow, InterfaceLanguage,
+    OutputMode, ProviderCapability, ProviderCatalogEntry, ProviderConfiguration,
+    ProviderIdentifier, RemoteProviderKind, RemoteProviderProfile, SttCapability,
+    TranscriptionLanguage, TriggerMode, TttCapability, UpdateChannel,
 };
 
 /// The versioned user preferences, persisted as JSON (UserDefaults key `entrevoix.preferences`).
@@ -254,6 +254,54 @@ impl AppPreferences {
         if self.active_cleanup_selection.is_none() {
             self.cleanup_enabled = false;
         }
+    }
+
+    /// Adopts a synchronized library (Swift `CloudSyncLifecycleStore.onRemoteLibrary`).
+    pub fn apply_remote_cleanup_library(&mut self, library: CleanupLibrary) {
+        self.cleanup_prompts = library.prompts;
+        self.cleanup_workflows = library.workflows;
+        if let Some(workflow) = self
+            .active_cleanup_workflow_id()
+            .and_then(|id| self.cleanup_workflows.iter().find(|w| w.id == id))
+        {
+            let complete = workflow
+                .prompt_ids
+                .iter()
+                .all(|id| self.cleanup_prompts.iter().any(|p| p.id == *id));
+            if !complete {
+                self.active_cleanup_selection = self.cleanup_fallback_selection();
+                if self.active_cleanup_selection.is_none() {
+                    self.cleanup_enabled = false;
+                }
+            }
+        }
+        self.normalize_cleanup_selection();
+        if let Some(prompt) = self
+            .active_cleanup_prompt_id()
+            .and_then(|id| self.cleanup_prompts.iter().find(|p| p.id == id))
+        {
+            self.cleanup_prompt.clone_from(&prompt.instructions);
+            self.cleanup_prompt_mode = CleanupPromptMode::Custom;
+        }
+    }
+
+    /// Restores the single default prompt and empties every workflow
+    /// (Swift `PromptLibraryStore.reset`).
+    pub fn reset_cleanup_library(&mut self, localized_default_prompt: &str) {
+        self.cleanup_prompts = vec![CleanupPrompt::with_id(
+            Self::DEFAULT_CLEANUP_PROMPT_ID,
+            "Standard",
+            "wand.and.stars",
+            localized_default_prompt,
+        )];
+        for workflow in &mut self.cleanup_workflows {
+            workflow.prompt_ids.clear();
+        }
+        self.active_cleanup_selection = Some(CleanupTransformationSelection::Prompt(
+            Self::DEFAULT_CLEANUP_PROMPT_ID,
+        ));
+        localized_default_prompt.clone_into(&mut self.cleanup_prompt);
+        self.cleanup_prompt_mode = CleanupPromptMode::LocalizedDefault;
     }
 
     pub fn dictation_dictionary_prompt(&self) -> Option<String> {

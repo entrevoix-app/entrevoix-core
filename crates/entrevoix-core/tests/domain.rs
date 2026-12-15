@@ -687,23 +687,42 @@ mod cleanup_workflow {
     #[test]
     fn validates_name_and_keeps_repeated_prompt_references() {
         let prompt_id = Uuid::new_v4();
+        let prompts = [CleanupPrompt::with_id(
+            prompt_id, "Clean", "sparkles", "Clean it",
+        )];
         let valid = CleanupWorkflow::new(" Publish ", vec![prompt_id, prompt_id]);
 
-        let saved =
-            CleanupWorkflowLibrary::validated_saving(&valid, &[]).expect("a valid workflow");
+        let saved = CleanupWorkflowLibrary::validated_saving(&valid, &[], &prompts)
+            .expect("a valid workflow");
 
         assert_eq!(saved.name, "Publish");
         assert_eq!(saved.prompt_ids, [prompt_id, prompt_id]);
         assert_eq!(
             CleanupWorkflowLibrary::validated_saving(
                 &CleanupWorkflow::new("publish", vec![prompt_id]),
-                &[saved]
+                &[saved],
+                &prompts
             ),
             Err(CleanupWorkflowValidationError::DuplicateName)
         );
         assert_eq!(
-            CleanupWorkflowLibrary::validated_saving(&CleanupWorkflow::new("Empty", vec![]), &[]),
+            CleanupWorkflowLibrary::validated_saving(
+                &CleanupWorkflow::new("Empty", vec![]),
+                &[],
+                &prompts
+            ),
             Err(CleanupWorkflowValidationError::EmptyWorkflow)
+        );
+    }
+
+    // Swift: App/CloudSyncLifecycleStoreTests.swift:405 testValidation
+    #[test]
+    fn workflow_with_a_missing_prompt_is_rejected_before_other_checks() {
+        let known = CleanupPrompt::new("Clean", "sparkles", "Clean it");
+        let workflow = CleanupWorkflow::new("", vec![known.id, Uuid::new_v4()]);
+        assert_eq!(
+            CleanupWorkflowLibrary::validated_saving(&workflow, &[], &[known]),
+            Err(CleanupWorkflowValidationError::MissingPrompt)
         );
     }
 
