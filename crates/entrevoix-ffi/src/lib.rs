@@ -1,5 +1,5 @@
 //! UniFFI exports for the native shells: preferences and cleanup-library JSON, the provider
-//! catalog, the dictation and connection-test coordinators, Codex OAuth and audio helpers.
+//! catalog, the dictation and connection-test coordinators, Codex OAuth, audio helpers and the cloud sync journal.
 
 uniffi::setup_scaffolding!();
 
@@ -9,6 +9,7 @@ mod coordinator;
 mod ports;
 mod preferences;
 mod request;
+mod sync;
 mod types;
 
 pub use audio::*;
@@ -20,6 +21,7 @@ pub use ports::{
     TextDelivery, UiExecutor, UiJob,
 };
 pub use preferences::*;
+pub use sync::*;
 pub use types::*;
 
 /// The entrevoix-ffi crate version, for checking that bindings and binary match.
