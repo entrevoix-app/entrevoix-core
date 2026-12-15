@@ -31,17 +31,17 @@ let package = Package(
         .target(name: "EntrevoixKit", dependencies: ["EntrevoixFFI"], path: "apple/Sources/EntrevoixKit"),
         .target(
             name: "EntrevoixAppleKit",
-            dependencies: ["EntrevoixKit"],
+            dependencies: ["EntrevoixKit", "EntrevoixFFI"],
             path: "apple/Sources/EntrevoixAppleKit"
         ),
         .testTarget(
             name: "EntrevoixKitTests",
-            dependencies: ["EntrevoixKit"],
+            dependencies: ["EntrevoixKit", "EntrevoixFFI"],
             path: "apple/Tests/EntrevoixKitTests"
         ),
         .testTarget(
             name: "EntrevoixAppleKitTests",
-            dependencies: ["EntrevoixKit", "EntrevoixAppleKit"],
+            dependencies: ["EntrevoixKit", "EntrevoixAppleKit", "EntrevoixFFI"],
             path: "apple/Tests/EntrevoixAppleKitTests"
         ),
     ]

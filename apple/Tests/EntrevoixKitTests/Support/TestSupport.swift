@@ -137,68 +137,6 @@ final class TestLogStore: LogWriting {
     }
 }
 
-actor TranscriberSpy: SpeechTranscribing {
-    struct Call: Sendable {
-        let audioURL: URL
-        let configuration: ProviderConfiguration
-        let apiKey: String
-        let prompt: String?
-        let language: String?
-    }
-
-    private let result: Result<String, StubError>
-    private(set) var calls: [Call] = []
-
-    init(result: Result<String, StubError> = .success("raw transcript")) {
-        self.result = result
-    }
-
-    func transcribe(
-        audioURL: URL,
-        configuration: ProviderConfiguration,
-        apiKey: String,
-        prompt: String?,
-        language: String?
-    ) async throws -> String {
-        calls.append(Call(
-            audioURL: audioURL,
-            configuration: configuration,
-            apiKey: apiKey,
-            prompt: prompt,
-            language: language
-        ))
-        return try result.get()
-    }
-}
-
-actor ControlledTranscriber: SpeechTranscribing {
-    private var continuation: CheckedContinuation<String, any Error>?
-    private(set) var callCount = 0
-    private(set) var calls: [TranscriberSpy.Call] = []
-
-    func transcribe(
-        audioURL: URL,
-        configuration: ProviderConfiguration,
-        apiKey: String,
-        prompt: String?,
-        language: String?
-    ) async throws -> String {
-        callCount += 1
-        calls.append(.init(audioURL: audioURL, configuration: configuration, apiKey: apiKey, prompt: prompt, language: language))
-        return try await withCheckedThrowingContinuation { continuation = $0 }
-    }
-
-    func succeed(with text: String) {
-        continuation?.resume(returning: text)
-        continuation = nil
-    }
-
-    func fail(with error: any Error = StubError.failure) {
-        continuation?.resume(throwing: error)
-        continuation = nil
-    }
-}
-
 actor ControlledCaptureTrimmer: AudioCaptureTrimming {
     private var continuation: CheckedContinuation<AudioCaptureTrimResult, Never>?
     private(set) var calls: [AudioCaptureTrimmerSpy.Call] = []
@@ -210,88 +148,6 @@ actor ControlledCaptureTrimmer: AudioCaptureTrimming {
 
     func resolve(_ result: AudioCaptureTrimResult) {
         continuation?.resume(returning: result)
-        continuation = nil
-    }
-}
-
-actor CleanerSpy: TextCleaning {
-    struct Call: Sendable {
-        let text: String
-        let configuration: ProviderConfiguration
-        let apiKey: String
-        let format: CleanupAPIFormat
-        let prompt: String
-    }
-
-    private let result: Result<String, StubError>
-    private(set) var calls: [Call] = []
-
-    init(result: Result<String, StubError> = .success("clean transcript")) {
-        self.result = result
-    }
-
-    func clean(
-        text: String,
-        configuration: ProviderConfiguration,
-        apiKey: String,
-        format: CleanupAPIFormat,
-        prompt: String
-    ) async throws -> String {
-        calls.append(Call(
-            text: text,
-            configuration: configuration,
-            apiKey: apiKey,
-            format: format,
-            prompt: prompt
-        ))
-        return try result.get()
-    }
-}
-
-actor SequencedCleanerSpy: TextCleaning {
-    private var results: [Result<String, StubError>]
-    private(set) var calls: [CleanerSpy.Call] = []
-
-    init(results: [Result<String, StubError>]) {
-        self.results = results
-    }
-
-    func clean(
-        text: String,
-        configuration: ProviderConfiguration,
-        apiKey: String,
-        format: CleanupAPIFormat,
-        prompt: String
-    ) async throws -> String {
-        calls.append(CleanerSpy.Call(
-            text: text,
-            configuration: configuration,
-            apiKey: apiKey,
-            format: format,
-            prompt: prompt
-        ))
-        guard !results.isEmpty else { throw StubError.failure }
-        return try results.removeFirst().get()
-    }
-}
-
-actor ControlledCleaner: TextCleaning {
-    private var continuation: CheckedContinuation<String, Never>?
-    private(set) var callCount = 0
-
-    func clean(
-        text: String,
-        configuration: ProviderConfiguration,
-        apiKey: String,
-        format: CleanupAPIFormat,
-        prompt: String
-    ) async throws -> String {
-        callCount += 1
-        return await withCheckedContinuation { continuation = $0 }
-    }
-
-    func succeed(with text: String) {
-        continuation?.resume(returning: text)
         continuation = nil
     }
 }
@@ -360,9 +216,12 @@ func waitUntil(
     iterations: Int = 1_000,
     condition: @escaping @MainActor () async -> Bool
 ) async {
-    for _ in 0..<iterations {
+    // The core runs providers on its own threads, so wait by time rather than by yields.
+    let deadline = Date().addingTimeInterval(TimeInterval(iterations) / 100)
+    while Date() < deadline {
         if await condition() { return }
         await Task.yield()
+        try? await Task.sleep(for: .milliseconds(1))
     }
     XCTFail("Timed out waiting for \(description)")
 }
@@ -373,52 +232,6 @@ func temporaryAudioFile(contents: Data = Data("audio".utf8)) throws -> URL {
         .appendingPathExtension("wav")
     try contents.write(to: url)
     return url
-}
-
-let testSTTConfiguration = ProviderConfiguration(
-    name: "Test STT",
-    baseURL: "https://stt.example.com/v1",
-    path: "audio/transcriptions",
-    model: "test-model"
-)
-
-@MainActor
-func stopCoordinator(
-    _ coordinator: DictationCoordinator,
-    cleanupEnabled: Bool = false,
-    cleanupFailurePolicy: CleanupFailurePolicy = .useRawTranscript,
-    outputMode: OutputMode = .clipboard
-) {
-    coordinator.stopRecording(request: DictationRequest(
-        transcription: TranscriptionRequest(
-            configuration: testSTTConfiguration,
-            apiKey: "stt-secret",
-            prompt: "prompt",
-            language: "fr"
-        ),
-        cleanup: cleanupEnabled ? CleanupPlan(
-            configuration: .openAIResponses,
-            apiKey: "cleanup-secret",
-            format: .responses,
-            failurePolicy: cleanupFailurePolicy,
-            kind: .prompt,
-            steps: [CleanupStep(promptID: UUID(), promptName: "Clean", prompt: "clean it")]
-        ) : nil,
-        outputMode: outputMode
-    ))
-}
-
-func testDictationRequest(cleanup: CleanupPlan?) -> DictationRequest {
-    DictationRequest(
-        transcription: TranscriptionRequest(
-            configuration: testSTTConfiguration,
-            apiKey: "stt-secret",
-            prompt: "prompt",
-            language: "fr"
-        ),
-        cleanup: cleanup,
-        outputMode: .clipboard
-    )
 }
 
 /// Stored or legacy preferences bytes, decoded by the core as `UserDefaultsPreferencesStore` does.
