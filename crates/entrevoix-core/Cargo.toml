@@ -17,7 +17,9 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, optional = true }
+unicase = "2.10.0"
 unicode-normalization = "0.1.25"
+unicode-segmentation = "1.12"
 url.workspace = true
 uuid.workspace = true
 

@@ -6,13 +6,14 @@ use async_trait::async_trait;
 use entrevoix_core::domain::PortError;
 use entrevoix_core::ports::{CodexAuthenticating, CodexCredentialsStoring};
 use entrevoix_net::{
-    CodexAuthenticationError, CodexAuthorizationBrowsing, CodexBrowserAuthenticator,
-    CodexCallbackDecision, CodexCallbackHeaderResult, CodexCallbackHeaders, CodexCallbackParser,
-    CodexCredentialVault, CodexOAuthTokenClient, CodexProtocol,
+    CODEX_CREDENTIALS_SECRET_ID, CodexAuthenticationError, CodexAuthorizationBrowsing,
+    CodexBrowserAuthenticator, CodexCallbackDecision, CodexCallbackHeaderResult,
+    CodexCallbackHeaders, CodexCallbackParser, CodexCredentialVault, CodexOAuthTokenClient,
+    CodexProtocol,
 };
 use url::Url;
 
-use crate::ports::{SecretStore, Secrets, on_runtime};
+use crate::ports::{SecretStore, Secrets, on_runtime, on_runtime_abortable};
 use crate::types::EntrevoixError;
 
 /// Why the native half of the login failed (`CodexAuthenticationError` callback cases).
@@ -87,6 +88,12 @@ pub fn codex_callback_port() -> u16 {
     CodexProtocol::CALLBACK_PORT
 }
 
+/// The secret-store id holding the Codex credentials JSON, as an uppercase UUID.
+#[uniffi::export]
+pub fn codex_credentials_secret_id() -> String {
+    CODEX_CREDENTIALS_SECRET_ID.to_string().to_uppercase()
+}
+
 /// What the listener does after reading from one callback connection.
 #[derive(Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum CodexCallbackStep {
@@ -148,6 +155,15 @@ impl CodexCallbackRequest {
 pub struct CodexAccount {
     pub(crate) vault: Arc<CodexCredentialVault>,
     authenticator: Arc<dyn CodexAuthenticating>,
+    connecting: Mutex<Connecting>,
+}
+
+/// The running login: `id` grows with every `connect` and `cancel_connect`, so a login
+/// that is no longer the latest can neither register itself nor save.
+#[derive(Default)]
+struct Connecting {
+    id: u64,
+    handle: Option<tokio::task::AbortHandle>,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -164,17 +180,38 @@ impl CodexAccount {
         )
     }
 
-    /// Runs the browser login and stores the credentials. Dropping the future cancels the
-    /// login, which drops the pending `authorize` call.
+    /// Runs the browser login and stores the credentials, cancelling any earlier login.
+    /// Dropping the future or `cancel_connect` cancels it with `Cancelled`, which drops the
+    /// pending `authorize` call. A login that a disconnect overtook saves nothing.
     pub async fn connect(self: Arc<Self>) -> Result<(), EntrevoixError> {
-        on_runtime(async move {
-            let credentials = self.authenticator.connect().await?;
-            Ok(self
-                .vault
-                .save_codex_credentials(Some(&credentials))
-                .await?)
+        // Under the lock, so an older login can no longer save once this one read the generation.
+        let (id, generation) = {
+            let connecting = self.cancel_locked();
+            (connecting.id, self.vault.generation())
+        };
+        let account = self.clone();
+        let task = async move {
+            let credentials = account.authenticator.connect().await?;
+            let connecting = account.connecting();
+            if connecting.id != id {
+                return Err(EntrevoixError::Cancelled);
+            }
+            Ok(account.vault.save_if_generation(&credentials, generation)?)
+        };
+        on_runtime_abortable(task, |handle| {
+            let mut connecting = self.connecting();
+            if connecting.id == id {
+                connecting.handle = Some(handle);
+            } else {
+                handle.abort();
+            }
         })
         .await
+    }
+
+    /// Cancels the running `connect`, if any.
+    pub fn cancel_connect(&self) {
+        drop(self.cancel_locked());
     }
 
     pub async fn is_connected(&self) -> Result<bool, EntrevoixError> {
@@ -182,7 +219,9 @@ impl CodexAccount {
         on_runtime(async move { Ok(vault.read_codex_credentials().await?.is_some()) }).await
     }
 
+    /// Cancels a running `connect` first, then deletes the credentials.
     pub async fn disconnect(&self) -> Result<(), EntrevoixError> {
+        self.cancel_connect();
         let vault = self.vault.clone();
         on_runtime(async move { Ok(vault.save_codex_credentials(None).await?) }).await
     }
@@ -199,13 +238,38 @@ impl CodexAccount {
                 CodexOAuthTokenClient::new(),
             )),
             authenticator,
+            connecting: Mutex::default(),
         }
+    }
+
+    /// Aborts the running login and retires its id; returns the still-held lock.
+    fn cancel_locked(&self) -> std::sync::MutexGuard<'_, Connecting> {
+        let mut connecting = self.connecting();
+        connecting.id = connecting.id.wrapping_add(1);
+        if let Some(handle) = connecting.handle.take() {
+            handle.abort();
+        }
+        connecting
+    }
+
+    fn connecting(&self) -> std::sync::MutexGuard<'_, Connecting> {
+        self.connecting
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn credentials_secret_id_is_the_uppercase_vault_key() {
+        assert_eq!(
+            codex_credentials_secret_id(),
+            "636F6465-782D-6F61-7574-680000000001"
+        );
+    }
 
     #[test]
     fn callback_request_reads_until_the_head_is_complete() {
@@ -320,9 +384,10 @@ mod tests {
         assert!(store.last_saved() == Some(credentials));
     }
 
-    /// Never answers; records when its pending `authorize` future is dropped.
+    /// Never answers; records when `authorize` starts and when its future is dropped.
     #[derive(Default)]
     struct PendingBrowser {
+        started: Arc<AtomicBool>,
         dropped: Arc<AtomicBool>,
     }
 
@@ -342,8 +407,102 @@ mod tests {
             _: String,
         ) -> Result<String, CodexAuthorizationFailure> {
             let _guard = SetOnDrop(self.dropped.clone());
+            self.started.store(true, Ordering::SeqCst);
             std::future::pending().await
         }
+    }
+
+    async fn wait_until(flag: &AtomicBool) {
+        for _ in 0..200 {
+            if flag.load(Ordering::SeqCst) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("timed out");
+    }
+
+    #[tokio::test]
+    async fn cancel_connect_drops_the_pending_authorization_and_saves_nothing() {
+        let browser = Arc::new(PendingBrowser::default());
+        let store = Arc::new(StoreSpy::default());
+        let account = Arc::new(CodexAccount::new(store.clone(), browser.clone()));
+        let connect = tokio::spawn(account.clone().connect());
+        wait_until(&browser.started).await;
+
+        account.cancel_connect();
+        assert!(matches!(
+            connect.await.unwrap(),
+            Err(EntrevoixError::Cancelled)
+        ));
+        wait_until(&browser.dropped).await;
+        assert!(store.saved.lock().unwrap().is_empty());
+    }
+
+    /// Resolves only once `release` is notified.
+    #[derive(Default)]
+    struct GatedAuthenticator {
+        started: AtomicBool,
+        release: tokio::sync::Notify,
+    }
+
+    #[async_trait]
+    impl CodexAuthenticating for GatedAuthenticator {
+        async fn connect(&self) -> Result<CodexCredentials, PortError> {
+            self.started.store(true, Ordering::SeqCst);
+            self.release.notified().await;
+            Ok(CodexCredentials {
+                access_token: "access".into(),
+                refresh_token: "refresh".into(),
+                expires_at: f64::MAX,
+                account_id: None,
+                compute_residency: None,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn an_authorization_resolving_after_disconnect_saves_nothing() {
+        let authenticator = Arc::new(GatedAuthenticator::default());
+        let store = Arc::new(StoreSpy::default());
+        let account = Arc::new(CodexAccount::with_authenticator(
+            store.clone(),
+            authenticator.clone(),
+        ));
+        let connect = tokio::spawn(account.clone().connect());
+        wait_until(&authenticator.started).await;
+
+        account.disconnect().await.unwrap();
+        authenticator.release.notify_one();
+        assert!(matches!(
+            connect.await.unwrap(),
+            Err(EntrevoixError::Cancelled)
+        ));
+        assert!(store.last_saved().is_none());
+        assert!(!account.is_connected().await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_newer_connect_cancels_the_older_one_and_saves() {
+        let authenticator = Arc::new(GatedAuthenticator::default());
+        let store = Arc::new(StoreSpy::default());
+        let account = Arc::new(CodexAccount::with_authenticator(
+            store.clone(),
+            authenticator.clone(),
+        ));
+        let older = tokio::spawn(account.clone().connect());
+        wait_until(&authenticator.started).await;
+        authenticator.started.store(false, Ordering::SeqCst);
+        let newer = tokio::spawn(account.clone().connect());
+
+        assert!(matches!(
+            older.await.unwrap(),
+            Err(EntrevoixError::Cancelled)
+        ));
+        wait_until(&authenticator.started).await;
+        authenticator.release.notify_one();
+        newer.await.unwrap().unwrap();
+        assert!(account.is_connected().await.unwrap());
     }
 
     #[tokio::test]

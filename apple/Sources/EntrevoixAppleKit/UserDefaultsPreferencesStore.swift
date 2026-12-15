@@ -2,17 +2,14 @@ import Foundation
 import EntrevoixKit
 
 public final class UserDefaultsPreferencesStore: PreferencesStoring {
-    private struct Header: Decodable {
-        let schemaVersion: Int?
-    }
-
     private let defaults: UserDefaults
     private let key = "entrevoix.preferences"
     private let recoveryURL: URL
     private let fileManager: FileManager
     private let encoder = JSONEncoder()
-    private let decoder = JSONDecoder()
     public private(set) var didLoadFreshPreferences = false
+    /// Set by `load()`: secrets to copy for a repaired schema-8 payload, new id to legacy id.
+    public private(set) var secretMigrationCopies: [UUID: UUID] = [:]
 
     public init(
         defaults: UserDefaults = .standard,
@@ -29,26 +26,15 @@ public final class UserDefaultsPreferencesStore: PreferencesStoring {
     }
 
     public func load() -> PreferencesLoadResult {
-        didLoadFreshPreferences = false
-        guard let data = defaults.data(forKey: key) else {
-            didLoadFreshPreferences = true
-            return .loaded(AppPreferences())
-        }
-
-        if let header = try? decoder.decode(Header.self, from: data),
-           let schemaVersion = header.schemaVersion,
-           schemaVersion > AppPreferences.currentSchemaVersion {
-            return .incompatible(schemaVersion: schemaVersion)
-        }
-
-        guard let value = try? decoder.decode(AppPreferences.self, from: data) else {
+        let data = defaults.data(forKey: key)
+        let stored = StoredPreferences(decoding: data)
+        didLoadFreshPreferences = stored.fresh
+        secretMigrationCopies = stored.secretMigrationCopies
+        if case .recovered(let recovered) = stored.result, let data {
             saveRecoveryCopy(data)
-            let recovered = AppPreferences()
             save(recovered)
-            return .recovered(recovered)
         }
-
-        return .loaded(value)
+        return stored.result
     }
 
     public func save(_ preferences: AppPreferences) {

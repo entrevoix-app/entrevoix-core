@@ -2,142 +2,97 @@ import Foundation
 import XCTest
 @testable import EntrevoixKit
 
+// The facade runs the Rust coordinator, which builds each request from the preferences when
+// a session starts. Request-precedence, session-arbiter and request-argument checks of the
+// Swift coordinator live in `crates/entrevoix-core/tests/dictation_coordinator.rs`.
 final class DictationCoordinatorTests: XCTestCase {
     @MainActor
-    func testFrozenStopCompletesAndRetainsLegacyRequestPrecedence() async throws {
-        let invalid = DictationRequest(transcription: TranscriptionRequest(
-            configuration: .init(name: "Invalid", baseURL: "", path: "", model: ""),
-            apiKey: "", prompt: nil, language: nil
-        ), cleanup: nil, outputMode: .paste)
-        for mode in ["frozen", "changed", "invalid", "legacy"] {
-            let url = try temporaryAudioFile()
-            defer { try? FileManager.default.removeItem(at: url) }
-            let recorder = RecorderSpy()
-            recorder.stopURL = url
-            let transcriber = TranscriberSpy(result: .success("ok"))
-            let arbiter = SessionArbiter()
-            let watchdog = SuspendedTestClock()
-            let context = makeContext(recorder: recorder, transcriber: transcriber, arbiter: arbiter,
-                                      sleep: { try await watchdog.sleep(for: $0) })
-            defer { context.coordinator.cancelRecording() }
-            let frozen = testRequest()
-            let supplied = replacementRequest()
-            let expected = mode == "legacy" ? supplied : frozen
-            context.coordinator.startRecording(request: mode == "legacy" ? nil : frozen)
-            await waitUntil("recording") { context.coordinator.state == .recording }
-            context.clock.advance(by: 1)
-            switch mode {
-            case "frozen": context.coordinator.stopRecording()
-            case "invalid": context.coordinator.stopRecording(request: invalid)
-            default: context.coordinator.stopRecording(request: supplied)
-            }
-            await waitUntil("capture deleted: \(mode)") { !FileManager.default.fileExists(atPath: url.path) }
-            XCTAssertEqual(context.coordinator.state, .idle, mode)
-            XCTAssertEqual(context.coordinator.lastTranscript, "ok", mode)
-            let calls = await transcriber.calls
-            XCTAssertEqual(calls.count, 1, mode)
-            XCTAssertEqual(calls.first?.configuration, expected.transcription.configuration, mode)
-            XCTAssertEqual(calls.first?.apiKey, expected.transcription.apiKey, mode)
-            XCTAssertEqual(calls.first?.prompt, expected.transcription.prompt, mode)
-            XCTAssertEqual(calls.first?.language, expected.transcription.language, mode)
-            XCTAssertEqual(context.delivery.deliveries.first?.1, expected.outputMode, mode)
-            let lease = arbiter.acquire(.connectionTest)
-            XCTAssertNotNil(lease, mode)
-            if let lease { arbiter.release(lease) }
-        }
+    func testStopUsesTheRequestFrozenAtStart() async throws {
+        let url = try temporaryAudioFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let recorder = RecorderSpy()
+        recorder.stopURL = url
+        let transcriber = TranscriberSpy(result: .success("ok"))
+        let watchdog = SuspendedTestClock()
+        let context = makeContext(recorder: recorder, transcriber: transcriber,
+                                  sleep: { try await watchdog.sleep(for: $0) })
+        defer { context.coordinator.cancelRecording() }
+        context.coordinator.startRecording()
+        await waitUntil("recording") { context.coordinator.state == .recording }
+        context.preferences.update(applePreferences(language: .english, outputMode: .paste))
+        context.clock.advance(by: 1)
+        context.coordinator.stopRecording()
+        await waitUntil("capture deleted") { !FileManager.default.fileExists(atPath: url.path) }
+        XCTAssertEqual(context.coordinator.state, .idle)
+        XCTAssertEqual(context.coordinator.lastTranscript, "ok")
+        let calls = await transcriber.calls
+        XCTAssertEqual(calls.map(\.language), ["fr"])
+        XCTAssertEqual(context.delivery.deliveries.first?.1, .clipboard)
     }
 
     @MainActor
-    func testFrozenStopWithoutRequestCancelsBeforeDurationValidationOnce() async throws {
-        for duration in [0.1, 1.0] {
-            let url = try temporaryAudioFile()
-            defer { try? FileManager.default.removeItem(at: url) }
-            let recorder = RecorderSpy()
-            recorder.stopURL = url
-            recorder.recordingURL = url
-            let transcriber = TranscriberSpy(result: .success("ok"))
-            let arbiter = SessionArbiter()
-            let watchdog = SuspendedTestClock()
-            let context = makeContext(recorder: recorder, transcriber: transcriber, arbiter: arbiter,
-                                      sleep: { try await watchdog.sleep(for: $0) })
-            defer { context.coordinator.cancelRecording() }
-            var events: [DictationEvent] = []
-            context.coordinator.onEvent = { events.append($0) }
-            context.coordinator.startRecording()
-            await waitUntil("recording") { context.coordinator.state == .recording }
-            context.clock.advance(by: duration)
-            context.coordinator.stopRecording()
-            XCTAssertEqual(context.coordinator.state, .error(.sessionUnavailable))
-            XCTAssertEqual(recorder.cancelCount, 1)
-            XCTAssertEqual(recorder.stopCount, 0)
-            let calls = await transcriber.calls
-            XCTAssertTrue(calls.isEmpty)
-            XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
-            XCTAssertEqual(events.filter { $0 == .sessionEnded }.count, 1)
-            let terminalEvents = events
-            context.coordinator.stopRecording()
-            XCTAssertEqual(events, terminalEvents)
-            XCTAssertEqual(recorder.cancelCount, 1)
-            let lease = arbiter.acquire(.connectionTest)
-            XCTAssertNotNil(lease)
-            if let lease { arbiter.release(lease) }
-        }
+    func testStartWithoutAUsableProviderStaysIdle() async throws {
+        let recorder = RecorderSpy()
+        var preferences = applePreferences()
+        preferences.selectedSTTProviderID = nil
+        let context = makeContext(recorder: recorder, preferences: preferences)
+        var events: [DictationEvent] = []
+        context.coordinator.onEvent = { events.append($0) }
+        context.coordinator.startRecording()
+        XCTAssertEqual(context.coordinator.state, .idle)
+        XCTAssertTrue(events.isEmpty)
+        XCTAssertEqual(recorder.startCount + recorder.stopCount + recorder.cancelCount, 0)
+        XCTAssertEqual(context.logs.entries.last?.message, "Error: no usable STT provider is selected.")
     }
 
     @MainActor
-    func testFrozenStopIgnoresIdleAndPendingPermissionThenCompletesNewRecording() async throws {
-        for supplied in [false, true] {
-            let recorder = RecorderSpy()
-            let permission = PendingPermissionProvider()
-            let watchdog = SuspendedTestClock()
-            let context = makeContext(recorder: recorder, permission: permission,
-                                      sleep: { try await watchdog.sleep(for: $0) })
-            defer { context.coordinator.cancelRecording(); permission.resolvePermission(true) }
-            var events: [DictationEvent] = []
-            var snapshots: [DictationSnapshot] = []
-            context.coordinator.onEvent = { events.append($0) }
-            context.coordinator.onSnapshot = { snapshots.append($0) }
-            let initialSnapshots = snapshots
-            let stop = {
-                if supplied { context.coordinator.stopRecording(request: self.testRequest()) }
-                else { context.coordinator.stopRecording() }
-            }
-            stop()
-            XCTAssertEqual(snapshots, initialSnapshots)
-            XCTAssertTrue(events.isEmpty)
-            XCTAssertEqual(recorder.startCount + recorder.stopCount + recorder.cancelCount, 0)
-            context.coordinator.startRecording(request: testRequest())
-            await waitUntil("permission suspended") { permission.isPending }
-            let pendingSnapshots = snapshots
-            stop()
-            XCTAssertEqual(context.coordinator.state, .requestingPermission)
-            XCTAssertEqual(snapshots, pendingSnapshots)
-            XCTAssertTrue(permission.isPending)
-            XCTAssertTrue(events.isEmpty)
-            XCTAssertEqual(recorder.startCount + recorder.stopCount + recorder.cancelCount, 0)
-            context.coordinator.cancelRecording()
-            permission.resolvePermission(true)
-            XCTAssertEqual(context.coordinator.state, .idle)
-            XCTAssertEqual(recorder.startCount, 0)
-            // A second permission request proves the canceled task cannot consume its grant.
-            context.coordinator.startRecording(request: testRequest())
-            await waitUntil("second permission suspended") { permission.isPending }
-            XCTAssertEqual(context.coordinator.state, .requestingPermission)
-            XCTAssertEqual(recorder.startCount, 0)
-            let url = try temporaryAudioFile()
-            defer { try? FileManager.default.removeItem(at: url) }
-            recorder.stopURL = url
-            permission.resolvePermission(true)
-            await waitUntil("new recording") { context.coordinator.state == .recording }
-            context.clock.advance(by: 1)
-            context.coordinator.stopRecording()
-            await waitUntil("new capture cleanup") { !FileManager.default.fileExists(atPath: url.path) }
-            XCTAssertEqual(context.coordinator.state, .idle)
-        }
+    func testStopIgnoresIdleAndPendingPermissionThenCompletesNewRecording() async throws {
+        let recorder = RecorderSpy()
+        let permission = PendingPermissionProvider()
+        let watchdog = SuspendedTestClock()
+        let context = makeContext(recorder: recorder, permission: permission,
+                                  sleep: { try await watchdog.sleep(for: $0) })
+        defer { context.coordinator.cancelRecording(); permission.resolvePermission(true) }
+        var events: [DictationEvent] = []
+        var snapshots: [DictationSnapshot] = []
+        context.coordinator.onEvent = { events.append($0) }
+        context.coordinator.onSnapshot = { snapshots.append($0) }
+        let initialSnapshots = snapshots
+        context.coordinator.stopRecording()
+        XCTAssertEqual(snapshots, initialSnapshots)
+        XCTAssertTrue(events.isEmpty)
+        XCTAssertEqual(recorder.startCount + recorder.stopCount + recorder.cancelCount, 0)
+        context.coordinator.startRecording()
+        await waitUntil("permission suspended") { permission.isPending }
+        let pendingSnapshots = snapshots
+        context.coordinator.stopRecording()
+        XCTAssertEqual(context.coordinator.state, .requestingPermission)
+        XCTAssertEqual(snapshots, pendingSnapshots)
+        XCTAssertTrue(permission.isPending)
+        XCTAssertTrue(events.isEmpty)
+        XCTAssertEqual(recorder.startCount + recorder.stopCount + recorder.cancelCount, 0)
+        context.coordinator.cancelRecording()
+        permission.resolvePermission(true)
+        XCTAssertEqual(context.coordinator.state, .idle)
+        XCTAssertEqual(recorder.startCount, 0)
+        // A second permission request proves the canceled task cannot consume its grant.
+        context.coordinator.startRecording()
+        await waitUntil("second permission suspended") { permission.isPending }
+        XCTAssertEqual(context.coordinator.state, .requestingPermission)
+        XCTAssertEqual(recorder.startCount, 0)
+        let url = try temporaryAudioFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        recorder.stopURL = url
+        permission.resolvePermission(true)
+        await waitUntil("new recording") { context.coordinator.state == .recording }
+        context.clock.advance(by: 1)
+        context.coordinator.stopRecording()
+        await waitUntil("new capture cleanup") { !FileManager.default.fileExists(atPath: url.path) }
+        await waitUntil("idle") { context.coordinator.state == .idle }
     }
 
     @MainActor
-    func testFrozenStopHonorsExactMinimumDuration() async throws {
+    func testStopHonorsExactMinimumDuration() async throws {
         for duration in [0.249, 0.250] {
             let url = try temporaryAudioFile()
             defer { try? FileManager.default.removeItem(at: url) }
@@ -149,12 +104,12 @@ final class DictationCoordinatorTests: XCTestCase {
             let context = makeContext(recorder: recorder, transcriber: transcriber,
                                       sleep: { try await watchdog.sleep(for: $0) })
             defer { context.coordinator.cancelRecording() }
-            context.coordinator.startRecording(request: testRequest())
+            context.coordinator.startRecording()
             await waitUntil("recording") { context.coordinator.state == .recording }
             context.clock.advance(by: duration)
             context.coordinator.stopRecording()
             await waitUntil("capture cleanup") { !FileManager.default.fileExists(atPath: url.path) }
-            XCTAssertEqual(context.coordinator.state, .idle)
+            await waitUntil("idle") { context.coordinator.state == .idle }
             let calls = await transcriber.calls
             XCTAssertEqual(calls.count, duration < 0.25 ? 0 : 1)
             XCTAssertEqual(recorder.cancelCount, duration < 0.25 ? 1 : 0)
@@ -163,7 +118,7 @@ final class DictationCoordinatorTests: XCTestCase {
     }
 
     @MainActor
-    func testFrozenStopWatchdogCompletesAndEarlierStopSuppressesTimeout() async throws {
+    func testWatchdogCompletesAndEarlierStopSuppressesTimeout() async throws {
         for explicitStop in [false, true] {
             let url = try temporaryAudioFile()
             defer { try? FileManager.default.removeItem(at: url) }
@@ -178,11 +133,9 @@ final class DictationCoordinatorTests: XCTestCase {
                 context.coordinator.cancelRecording()
             }
             var timeouts = 0
-            context.coordinator.onRecordingTimeout = {
-                timeouts += 1
-                context.coordinator.stopRecording()
-            }
-            context.coordinator.startRecording(request: testRequest())
+            // The core stops the recording itself before it reports the timeout.
+            context.coordinator.onRecordingTimeout = { timeouts += 1 }
+            context.coordinator.startRecording()
             await waitUntil("watchdog armed") { await watchdog.pendingCount == 1 }
             if explicitStop {
                 context.clock.advance(by: 1)
@@ -195,35 +148,10 @@ final class DictationCoordinatorTests: XCTestCase {
             context.clock.advance(by: 1)
             await watchdog.advance(by: .seconds(1))
             await waitUntil("watchdog cleanup") { !FileManager.default.fileExists(atPath: url.path) }
+            await waitUntil("idle") { context.coordinator.state == .idle }
             XCTAssertEqual(timeouts, explicitStop ? 0 : 1)
-            XCTAssertEqual(context.coordinator.state, .idle)
             let calls = await transcriber.calls
             XCTAssertEqual(calls.count, 1)
-            XCTAssertEqual(calls.first?.configuration, testRequest().transcription.configuration)
-        }
-    }
-
-    @MainActor
-    func testFrozenStopLateTranscriptionPreservesReplacement() async throws {
-        for outcome in ["success", "failure"] { try await assertLateCompletionIsolation(outcome, frozenStop: true) }
-    }
-
-    @MainActor
-    func testFrozenStopLateTrimmingPreservesReplacement() async throws {
-        for outcome in ["unchanged", "trimmed", "noSpeech"] { try await assertLateCompletionIsolation(outcome, frozenStop: true) }
-    }
-
-    @MainActor
-    func testFrozenStopReentrantTerminalCallbacksPreserveReplacement() async throws {
-        for boundary in ["processing", "sessionEnded"] {
-            try await assertReentrantCompletion(boundary: boundary, outcome: "success", frozenStop: true)
-        }
-    }
-
-    @MainActor
-    func testFrozenStopReentrantSnapshotsPreserveReplacement() async throws {
-        for boundary in ["lastTranscript", "lastAudioURL", "state"] {
-            try await assertReentrantCompletion(boundary: boundary, outcome: "success", frozenStop: true)
         }
     }
 
@@ -237,10 +165,7 @@ final class DictationCoordinatorTests: XCTestCase {
         context.coordinator.startRecording()
         await waitUntil("permission failure") { context.coordinator.state != .requestingPermission }
 
-        XCTAssertEqual(
-            context.coordinator.state,
-            .error(.microphonePermissionDenied)
-        )
+        XCTAssertEqual(context.coordinator.state, .error(.microphonePermissionDenied))
         XCTAssertTrue(context.logs.entries.last?.message.hasPrefix("Error: Microphone access") == true)
         context.coordinator.startRecording()
         XCTAssertNotEqual(context.coordinator.state, .requestingPermission)
@@ -258,7 +183,7 @@ final class DictationCoordinatorTests: XCTestCase {
 
         context.coordinator.startRecording()
         XCTAssertEqual(context.coordinator.state, .requestingPermission)
-        await Task.yield()
+        await waitUntil("permission suspended") { permission.isPending }
         context.coordinator.cancelRecording()
         permission.resolvePermission(true)
         await Task.yield()
@@ -277,29 +202,8 @@ final class DictationCoordinatorTests: XCTestCase {
         context.coordinator.startRecording()
         await waitUntil("start error") { context.coordinator.state != .requestingPermission }
 
-        XCTAssertEqual(context.coordinator.state, .error(.recordingFailed(message: "Visible failure")))
+        XCTAssertEqual(context.coordinator.state, .error(.recordingFailed(message: .recordingCouldNotStart)))
         XCTAssertEqual(context.logs.entries.last?.message, "Error: Safe failure")
-    }
-
-    @MainActor
-    func testRecordingStartsWithoutAudioProcessingOptions() async {
-        let recorder = RecorderSpy()
-        let context = makeContext(recorder: recorder)
-        let request = DictationRequest(
-            transcription: TranscriptionRequest(
-                configuration: testSTTConfiguration,
-                apiKey: "stt-secret",
-                prompt: "prompt",
-                language: "fr"
-            ),
-            cleanup: nil,
-            outputMode: .clipboard
-        )
-
-        context.coordinator.startRecording(request: request)
-        await waitUntil("recording") { context.coordinator.state == .recording }
-
-        context.coordinator.cancelRecording()
     }
 
     @MainActor
@@ -310,19 +214,14 @@ final class DictationCoordinatorTests: XCTestCase {
         let transcriber = TranscriberSpy()
         let context = makeContext(recorder: recorder, transcriber: transcriber, trimmer: trimmer)
 
-        context.coordinator.startRecording()
-        await waitUntil("recording") { context.coordinator.state == .recording }
-        context.clock.advance(by: 1)
-        context.coordinator.stopRecording(request: testRequest())
-        await waitUntil("no speech") {
-            context.coordinator.state == .error(.noSpeechDetected)
-        }
+        await recordAndStop(context)
 
+        XCTAssertEqual(context.coordinator.state, .error(.noSpeechDetected))
         let trimCallCount = await trimmer.calls.count
         let transcriptionCalls = await transcriber.calls
         XCTAssertEqual(trimCallCount, 1)
         XCTAssertTrue(transcriptionCalls.isEmpty)
-        XCTAssertEqual(recorder.deleteCount, 1)
+        await waitUntil("capture deleted") { recorder.deleteCount == 1 }
     }
 
     @MainActor
@@ -335,16 +234,13 @@ final class DictationCoordinatorTests: XCTestCase {
         let transcriber = TranscriberSpy()
         let context = makeContext(recorder: recorder, transcriber: transcriber, trimmer: trimmer)
 
-        context.coordinator.startRecording()
-        await waitUntil("recording") { context.coordinator.state == .recording }
-        context.clock.advance(by: 1)
-        context.coordinator.stopRecording(request: testRequest())
-        await waitUntil("completion") { context.coordinator.state == .idle }
+        await recordAndStop(context)
+        await waitUntil("captures deleted") {
+            !FileManager.default.fileExists(atPath: originalURL.path) && !FileManager.default.fileExists(atPath: trimmedURL.path)
+        }
 
         let transcriptionCalls = await transcriber.calls
-        XCTAssertEqual(transcriptionCalls.first?.audioURL, trimmedURL)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: originalURL.path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: trimmedURL.path))
+        XCTAssertEqual(transcriptionCalls.first?.audioURL.path, trimmedURL.path)
     }
 
     @MainActor
@@ -352,18 +248,12 @@ final class DictationCoordinatorTests: XCTestCase {
         let recorder = RecorderSpy()
         recorder.stopURL = try temporaryAudioFile()
         let trimmer = AudioCaptureTrimmerSpy(result: .noSpeechDetected)
-        let context = makeContext(recorder: recorder, trimmer: trimmer)
-        let request = testRequest()
+        let context = makeContext(recorder: recorder, trimmer: trimmer,
+                                  preferences: applePreferences(trimLeadingAndTrailingSilence: false))
 
-        context.coordinator.startRecording(
-            request: request,
-            trimLeadingAndTrailingSilence: false
-        )
-        await waitUntil("recording") { context.coordinator.state == .recording }
-        context.clock.advance(by: 1)
-        context.coordinator.stopRecording(request: request)
-        await waitUntil("completion") { context.coordinator.state == .idle }
+        await recordAndStop(context)
 
+        XCTAssertEqual(context.coordinator.state, .idle)
         let trimCallCount = await trimmer.calls.count
         XCTAssertEqual(trimCallCount, 0)
     }
@@ -373,35 +263,31 @@ final class DictationCoordinatorTests: XCTestCase {
         let recorder = RecorderSpy()
         recorder.stopURL = try temporaryAudioFile()
         let trimmer = AudioCaptureTrimmerSpy(result: .unchanged(recorder.stopURL!))
-        let context = makeContext(recorder: recorder, trimmer: trimmer)
-        let request = testRequest()
-
-        context.coordinator.startRecording(
-            request: request,
+        let context = makeContext(recorder: recorder, trimmer: trimmer, preferences: applePreferences(
             trimLeadingAndTrailingSilence: false,
             reduceLongInternalPauses: true
-        )
-        await waitUntil("recording") { context.coordinator.state == .recording }
-        context.clock.advance(by: 1)
-        context.coordinator.stopRecording(request: request)
-        await waitUntil("completion") { context.coordinator.state == .idle }
+        ))
+
+        await recordAndStop(context)
 
         let calls = await trimmer.calls
         let call = try XCTUnwrap(calls.first)
         XCTAssertFalse(call.removeEdgeSilence)
         XCTAssertTrue(call.reduceInternalPauses)
+        XCTAssertEqual(call.language, "fr")
     }
 
     @MainActor
     func testRecordingForwardsTheFrozenAudioInputToTheRecorder() async {
         let recorder = RecorderSpy()
-        let context = makeContext(recorder: recorder)
         let input = AudioInputSelection.device(.init(uid: "usb-mic", name: "USB Microphone"))
+        let context = makeContext(recorder: recorder, preferences: applePreferences(audioInput: input))
 
-        context.coordinator.startRecording(audioInput: input)
+        context.coordinator.startRecording()
         await waitUntil("recording") { context.coordinator.state == .recording }
 
         XCTAssertEqual(recorder.startedInputs, [input])
+        XCTAssertEqual(recorder.startedInputs.first.map { if case .device(let device) = $0 { device.name } else { "" } }, "USB Microphone")
         context.coordinator.cancelRecording()
     }
 
@@ -409,9 +295,11 @@ final class DictationCoordinatorTests: XCTestCase {
     func testAudioInputFallbackIsLoggedWithoutDeviceDetails() async {
         let recorder = RecorderSpy()
         recorder.startResult = .fellBackToSystemDefault
-        let context = makeContext(recorder: recorder)
+        let context = makeContext(recorder: recorder, preferences: applePreferences(
+            audioInput: .device(.init(uid: "private-uid", name: "Private Mic"))
+        ))
 
-        context.coordinator.startRecording(audioInput: .device(.init(uid: "private-uid", name: "Private Mic")))
+        context.coordinator.startRecording()
         await waitUntil("recording") { context.coordinator.state == .recording }
 
         XCTAssertTrue(context.logs.entries.contains { $0.message == "Selected microphone unavailable; using the macOS default input." })
@@ -427,7 +315,7 @@ final class DictationCoordinatorTests: XCTestCase {
 
         context.coordinator.startRecording()
         await waitUntil("recording") { context.coordinator.state == .recording }
-        stopCoordinator(context.coordinator)
+        context.coordinator.stopRecording()
 
         XCTAssertEqual(context.coordinator.state, .idle)
         XCTAssertEqual(recorder.cancelCount, 1)
@@ -445,7 +333,7 @@ final class DictationCoordinatorTests: XCTestCase {
         context.coordinator.startRecording()
         await waitUntil("recording") { context.coordinator.state == .recording }
         context.clock.advance(by: 1)
-        stopCoordinator(context.coordinator)
+        context.coordinator.stopRecording()
 
         XCTAssertEqual(context.coordinator.state, .error(.audioUnavailable))
         XCTAssertEqual(recorder.stopCount, 1)
@@ -458,34 +346,35 @@ final class DictationCoordinatorTests: XCTestCase {
         recorder.stopURL = audioURL
         let transcriber = TranscriberSpy(result: .success("Hello Entrevoix"))
         let cleaner = CleanerSpy()
-        let delivery = DeliverySpy()
-        let context = makeContext(recorder: recorder, transcriber: transcriber, cleaner: cleaner, delivery: delivery)
+        var preferences = applePreferences(outputMode: .paste)
+        preferences.dictationDictionary = ["Entrevoix"]
+        let context = makeContext(recorder: recorder, transcriber: transcriber, cleaner: cleaner, preferences: preferences)
         var started = 0
         var stopped = 0
+        var finished = 0
         context.coordinator.onRecordingStarted = { started += 1 }
         context.coordinator.onRecordingStopped = { stopped += 1 }
+        context.coordinator.onProcessingFinished = { finished += 1 }
 
-        context.coordinator.startRecording()
-        await waitUntil("recording") { context.coordinator.state == .recording }
-        context.clock.advance(by: 1)
-        stopCoordinator(context.coordinator, outputMode: .paste)
-        await waitUntil("delivery") { context.coordinator.state == .idle }
+        await recordAndStop(context)
+        await waitUntil("capture deleted") { !FileManager.default.fileExists(atPath: audioURL.path) }
 
         let calls = await transcriber.calls
         XCTAssertEqual(calls.count, 1)
-        XCTAssertEqual(calls[0].configuration, testSTTConfiguration)
-        XCTAssertEqual(calls[0].apiKey, "stt-secret")
-        XCTAssertEqual(calls[0].prompt, "prompt")
+        XCTAssertEqual(calls[0].audioURL.path, audioURL.path)
         XCTAssertEqual(calls[0].language, "fr")
-        XCTAssertEqual(delivery.deliveries.first?.0, "Hello Entrevoix")
-        XCTAssertEqual(delivery.deliveries.first?.1, .paste)
+        XCTAssertEqual(calls[0].dictionaryTerms, ["Entrevoix"])
+        XCTAssertEqual(context.delivery.deliveries.first?.0, "Hello Entrevoix")
+        XCTAssertEqual(context.delivery.deliveries.first?.1, .paste)
         XCTAssertEqual(context.coordinator.lastTranscript, "Hello Entrevoix")
         let cleanerCalls = await cleaner.calls
         XCTAssertTrue(cleanerCalls.isEmpty)
         XCTAssertEqual(started, 1)
         XCTAssertEqual(stopped, 1)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: audioURL.path))
+        XCTAssertEqual(finished, 1)
         XCTAssertNil(context.coordinator.lastAudioURL)
+        XCTAssertTrue(context.logs.entries.contains { $0.message == "Processing audio locally with Apple Speech" })
+        XCTAssertFalse(context.logs.entries.contains { $0.message.contains("Hello Entrevoix") })
     }
 
     @MainActor
@@ -493,16 +382,19 @@ final class DictationCoordinatorTests: XCTestCase {
         let recorder = RecorderSpy()
         recorder.stopURL = try temporaryAudioFile()
         let cleaner = CleanerSpy(result: .success("cleaned"))
-        let delivery = DeliverySpy()
-        let context = makeContext(recorder: recorder, cleaner: cleaner, delivery: delivery)
+        let prompt = CleanupPrompt(name: "Clean", systemImageName: "wand.and.stars", instructions: "clean it")
+        let context = makeContext(recorder: recorder, cleaner: cleaner,
+                                  preferences: applePreferences(cleanup: .prompt(prompt.id), prompts: [prompt]))
+        var cleanupStarted = 0
+        context.coordinator.onTextCleanupStarted = { cleanupStarted += 1 }
 
-        await recordAndStop(context, cleanupEnabled: true)
+        await recordAndStop(context)
 
         XCTAssertEqual(context.coordinator.lastTranscript, "cleaned")
-        XCTAssertEqual(delivery.deliveries.first?.0, "cleaned")
+        XCTAssertEqual(context.delivery.deliveries.first?.0, "cleaned")
+        XCTAssertEqual(cleanupStarted, 1)
         let calls = await cleaner.calls
         XCTAssertEqual(calls.first?.text, "raw transcript")
-        XCTAssertEqual(calls.first?.apiKey, "cleanup-secret")
         XCTAssertEqual(calls.first?.prompt, "clean it")
     }
 
@@ -512,21 +404,22 @@ final class DictationCoordinatorTests: XCTestCase {
             let recorder = RecorderSpy()
             recorder.stopURL = try temporaryAudioFile()
             let cleaner = CleanerSpy(result: .failure(.failure))
-            let delivery = DeliverySpy()
-            let context = makeContext(recorder: recorder, cleaner: cleaner, delivery: delivery)
+            let prompt = CleanupPrompt(name: "Clean", systemImageName: "wand.and.stars", instructions: "clean it")
+            let context = makeContext(recorder: recorder, cleaner: cleaner, preferences: applePreferences(
+                cleanup: .prompt(prompt.id), prompts: [prompt], failurePolicy: policy
+            ))
 
-            await recordAndStop(context, cleanupEnabled: true, cleanupFailurePolicy: policy)
+            await recordAndStop(context)
 
             XCTAssertEqual(context.coordinator.lastTranscript, "raw transcript")
             if policy == .useRawTranscript {
                 XCTAssertEqual(context.coordinator.state, .idle)
-                XCTAssertEqual(delivery.deliveries.count, 1)
+                XCTAssertEqual(context.delivery.deliveries.count, 1)
                 XCTAssertTrue(context.logs.entries.contains { $0.message.contains("Using raw transcription") })
             } else {
                 XCTAssertEqual(context.coordinator.state, .error(.cleanupFailed(message: "Visible failure")))
-                XCTAssertTrue(delivery.deliveries.isEmpty)
+                XCTAssertTrue(context.delivery.deliveries.isEmpty)
             }
-            XCTAssertFalse(context.logs.entries.contains { $0.message.contains("cleanup-secret") })
         }
     }
 
@@ -534,26 +427,28 @@ final class DictationCoordinatorTests: XCTestCase {
     func testWorkflowRunsEachPromptSequentiallyWithProgressAndSafeLogs() async throws {
         let recorder = RecorderSpy()
         recorder.stopURL = try temporaryAudioFile()
-        let cleaner = SequencedCleanerSpy(results: [.success("first result"), .success("second result")])
-        let delivery = DeliverySpy()
-        let context = makeContext(recorder: recorder, cleaner: cleaner, delivery: delivery)
-        let first = CleanupStep(promptID: UUID(), promptName: "Clean", prompt: "secret prompt one")
-        let second = CleanupStep(promptID: UUID(), promptName: "Professional", prompt: "secret prompt two")
-        let plan = workflowPlan(name: "Publish", steps: [first, second])
+        let cleaner = CleanerSpy(results: [.success("first result"), .success("second result")])
+        let (preferences, _) = workflowPreferences(name: "Publish", steps: [
+            ("Clean", "secret prompt one"), ("Professional", "secret prompt two")
+        ])
+        let context = makeContext(recorder: recorder, cleaner: cleaner, preferences: preferences)
         var progress: [(Int, Int)] = []
+        var cleanupStarted = 0
+        context.coordinator.onTextCleanupStarted = { cleanupStarted += 1 }
         context.coordinator.onEvent = { event in
             if case .cleanupStepStarted(let current, let total) = event {
                 progress.append((current, total))
             }
         }
 
-        await recordAndStop(context, request: testDictationRequest(cleanup: plan))
+        await recordAndStop(context)
 
         let calls = await cleaner.calls
         XCTAssertEqual(calls.map(\.text), ["raw transcript", "first result"])
         XCTAssertEqual(calls.map(\.prompt), ["secret prompt one", "secret prompt two"])
         XCTAssertEqual(progress.map { "\($0.0)/\($0.1)" }, ["1/2", "2/2"])
-        XCTAssertEqual(delivery.deliveries.first?.0, "second result")
+        XCTAssertEqual(cleanupStarted, 1)
+        XCTAssertEqual(context.delivery.deliveries.first?.0, "second result")
         XCTAssertEqual(context.coordinator.state, .idle)
         XCTAssertTrue(context.logs.entries.contains { $0.message.contains("Workflow Publish step 1/2 completed") })
         XCTAssertTrue(context.logs.entries.contains { $0.message.contains("Workflow Publish completed") })
@@ -564,20 +459,17 @@ final class DictationCoordinatorTests: XCTestCase {
     func testWorkflowFailureDeliversLastSuccessfulResultAndReportsFailingStep() async throws {
         let recorder = RecorderSpy()
         recorder.stopURL = try temporaryAudioFile()
-        let cleaner = SequencedCleanerSpy(results: [.success("first result"), .failure(.failure)])
-        let delivery = DeliverySpy()
-        let context = makeContext(recorder: recorder, cleaner: cleaner, delivery: delivery)
-        let plan = workflowPlan(name: "Publish", steps: [
-            CleanupStep(promptID: UUID(), promptName: "Clean", prompt: "secret prompt one"),
-            CleanupStep(promptID: UUID(), promptName: "Professional", prompt: "secret prompt two"),
-            CleanupStep(promptID: UUID(), promptName: "Never reached", prompt: "secret prompt three")
+        let cleaner = CleanerSpy(results: [.success("first result"), .failure(.failure)])
+        let (preferences, _) = workflowPreferences(name: "Publish", steps: [
+            ("Clean", "secret prompt one"), ("Professional", "secret prompt two"), ("Never reached", "secret prompt three")
         ])
+        let context = makeContext(recorder: recorder, cleaner: cleaner, preferences: preferences)
 
-        await recordAndStop(context, request: testDictationRequest(cleanup: plan))
+        await recordAndStop(context)
 
         let calls = await cleaner.calls
         XCTAssertEqual(calls.count, 2)
-        XCTAssertEqual(delivery.deliveries.first?.0, "first result")
+        XCTAssertEqual(context.delivery.deliveries.first?.0, "first result")
         XCTAssertEqual(context.coordinator.lastTranscript, "first result")
         XCTAssertEqual(
             context.coordinator.state,
@@ -591,16 +483,13 @@ final class DictationCoordinatorTests: XCTestCase {
     func testFirstWorkflowFailureDeliversRawTranscript() async throws {
         let recorder = RecorderSpy()
         recorder.stopURL = try temporaryAudioFile()
-        let cleaner = SequencedCleanerSpy(results: [.failure(.failure)])
-        let delivery = DeliverySpy()
-        let context = makeContext(recorder: recorder, cleaner: cleaner, delivery: delivery)
-        let plan = workflowPlan(name: "Publish", steps: [
-            CleanupStep(promptID: UUID(), promptName: "Clean", prompt: "secret prompt")
-        ])
+        let cleaner = CleanerSpy(results: [.failure(.failure)])
+        let (preferences, _) = workflowPreferences(name: "Publish", steps: [("Clean", "secret prompt")])
+        let context = makeContext(recorder: recorder, cleaner: cleaner, preferences: preferences)
 
-        await recordAndStop(context, request: testDictationRequest(cleanup: plan))
+        await recordAndStop(context)
 
-        XCTAssertEqual(delivery.deliveries.first?.0, "raw transcript")
+        XCTAssertEqual(context.delivery.deliveries.first?.0, "raw transcript")
         XCTAssertEqual(
             context.coordinator.state,
             .error(.cleanupWorkflowFailed(step: 1, promptName: "Clean", message: "Visible failure"))
@@ -616,10 +505,10 @@ final class DictationCoordinatorTests: XCTestCase {
         let context = makeContext(recorder: recorder, transcriber: transcriber)
 
         await recordAndStop(context)
+        await waitUntil("capture deleted") { !FileManager.default.fileExists(atPath: audioURL.path) }
 
         XCTAssertEqual(context.coordinator.state, .error(.transcriptionFailed(message: "Visible failure")))
-        XCTAssertEqual(context.logs.entries.last?.message, "Error: Safe failure")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: audioURL.path))
+        XCTAssertTrue(context.logs.entries.contains { $0.message == "Error: Safe failure" })
     }
 
     @MainActor
@@ -628,21 +517,24 @@ final class DictationCoordinatorTests: XCTestCase {
         let audioURL = try temporaryAudioFile()
         recorder.stopURL = audioURL
         let transcriber = ControlledTranscriber()
-        let delivery = DeliverySpy()
-        let context = makeContext(recorder: recorder, transcriber: transcriber, delivery: delivery)
+        let context = makeContext(recorder: recorder, transcriber: transcriber)
+        var events: [DictationEvent] = []
+        context.coordinator.onEvent = { events.append($0) }
 
         context.coordinator.startRecording()
         await waitUntil("recording") { context.coordinator.state == .recording }
         context.clock.advance(by: 1)
-        stopCoordinator(context.coordinator)
+        context.coordinator.stopRecording()
         await waitUntil("transcriber call") { await transcriber.callCount == 1 }
         context.coordinator.cancelRecording()
         await transcriber.succeed(with: "late secret transcript")
         await waitUntil("audio deletion") { !FileManager.default.fileExists(atPath: audioURL.path) }
 
         XCTAssertEqual(context.coordinator.state, .idle)
-        XCTAssertTrue(delivery.deliveries.isEmpty)
+        XCTAssertTrue(context.delivery.deliveries.isEmpty)
         XCTAssertFalse(context.logs.entries.contains { $0.message.contains("late secret transcript") })
+        // The FFI-only `recordingCancelled` event is dropped: the shell plays that sound itself.
+        XCTAssertEqual(events, [.recordingStarted, .recordingStopped, .sessionEnded])
     }
 
     @MainActor
@@ -651,17 +543,15 @@ final class DictationCoordinatorTests: XCTestCase {
         let audioURL = try temporaryAudioFile()
         recorder.stopURL = audioURL
         let cleaner = ControlledCleaner()
-        let delivery = DeliverySpy()
-        let context = makeContext(recorder: recorder, cleaner: cleaner, delivery: delivery)
-        let plan = workflowPlan(name: "Publish", steps: [
-            CleanupStep(promptID: UUID(), promptName: "Clean", prompt: "secret prompt one"),
-            CleanupStep(promptID: UUID(), promptName: "Professional", prompt: "secret prompt two")
+        let (preferences, _) = workflowPreferences(name: "Publish", steps: [
+            ("Clean", "secret prompt one"), ("Professional", "secret prompt two")
         ])
+        let context = makeContext(recorder: recorder, cleaner: cleaner, preferences: preferences)
 
         context.coordinator.startRecording()
         await waitUntil("recording") { context.coordinator.state == .recording }
         context.clock.advance(by: 1)
-        context.coordinator.stopRecording(request: testDictationRequest(cleanup: plan))
+        context.coordinator.stopRecording()
         await waitUntil("first workflow request") { await cleaner.callCount == 1 }
 
         context.coordinator.cancelRecording()
@@ -669,7 +559,9 @@ final class DictationCoordinatorTests: XCTestCase {
         await waitUntil("audio deletion") { !FileManager.default.fileExists(atPath: audioURL.path) }
 
         XCTAssertEqual(context.coordinator.state, .idle)
-        XCTAssertTrue(delivery.deliveries.isEmpty)
+        XCTAssertTrue(context.delivery.deliveries.isEmpty)
+        let cleanupCalls = await cleaner.callCount
+        XCTAssertEqual(cleanupCalls, 1)
         XCTAssertFalse(context.logs.entries.contains { $0.message.contains("late intermediate result") })
     }
 
@@ -709,6 +601,24 @@ final class DictationCoordinatorTests: XCTestCase {
     }
 
     @MainActor
+    func testReleasingTheFacadeClosesTheCoreSession() async {
+        let recorder = RecorderSpy()
+        let permission = PendingPermissionProvider()
+        var context: Context? = makeContext(recorder: recorder, permission: permission)
+        weak let coordinator = context?.coordinator
+        context?.coordinator.startRecording()
+        await waitUntil("permission suspended") { permission.isPending }
+
+        context = nil
+
+        XCTAssertNil(coordinator)
+        await waitUntil("session cancelled") { recorder.cancelCount == 1 }
+        permission.resolvePermission(true)
+        await Task.yield()
+        XCTAssertEqual(recorder.startCount, 0)
+    }
+
+    @MainActor
     func testLateTranscriptionCannotEndReplacementSessionAndReplacementCompletes() async throws {
         for outcome in ["success", "failure"] {
             try await assertLateCompletionIsolation(outcome)
@@ -723,7 +633,7 @@ final class DictationCoordinatorTests: XCTestCase {
     }
 
     @MainActor
-    private func assertLateCompletionIsolation(_ outcome: String, frozenStop: Bool = false) async throws {
+    private func assertLateCompletionIsolation(_ outcome: String) async throws {
         let original = try temporaryAudioFile()
         let replacement = try temporaryAudioFile()
         let trimmed = try temporaryAudioFile()
@@ -732,13 +642,12 @@ final class DictationCoordinatorTests: XCTestCase {
         recorder.stopURL = original
         let transcriber = ControlledTranscriber()
         let trimmer = ControlledCaptureTrimmer()
-        let arbiter = SessionArbiter()
         let isTrimming = !["success", "failure"].contains(outcome)
         let watchdog = SuspendedTestClock()
-        let context = makeContext(recorder: recorder, transcriber: transcriber, trimmer: trimmer, arbiter: arbiter, sleep: { _ in try await watchdog.sleep() })
+        let context = makeContext(recorder: recorder, transcriber: transcriber, trimmer: trimmer,
+                                  preferences: applePreferences(trimLeadingAndTrailingSilence: isTrimming),
+                                  sleep: { _ in try await watchdog.sleep() })
         let coordinator = context.coordinator
-        let requestA = testRequest()
-        let requestB = replacementRequest()
         let inputB = AudioInputSelection.device(.init(uid: "session-b", name: "B microphone"))
         var ended = 0
         var finished = 0
@@ -748,11 +657,10 @@ final class DictationCoordinatorTests: XCTestCase {
             if case .sessionEnded = $0 { ended += 1 }
         }
         coordinator.onProcessingFinished = { finished += 1 }
-        coordinator.startRecording(request: requestA, trimLeadingAndTrailingSilence: isTrimming)
+        coordinator.startRecording()
         await waitUntil("A recording") { coordinator.state == .recording }
         context.clock.advance(by: 1)
-        if frozenStop { coordinator.stopRecording() }
-        else { coordinator.stopRecording(request: requestA) }
+        coordinator.stopRecording()
         XCTAssertEqual(coordinator.state, .transcribing)
         guard coordinator.state == .transcribing else { coordinator.cancelRecording(); return }
         await waitUntil("A suspended") {
@@ -761,7 +669,11 @@ final class DictationCoordinatorTests: XCTestCase {
         }
         coordinator.cancelRecording()
         recorder.stopURL = replacement
-        coordinator.startRecording(request: requestB, audioInput: inputB, trimLeadingAndTrailingSilence: false, reduceLongInternalPauses: true)
+        context.preferences.update(applePreferences(
+            language: .english, outputMode: .paste, audioInput: inputB,
+            trimLeadingAndTrailingSilence: false, reduceLongInternalPauses: true
+        ))
+        coordinator.startRecording()
         await waitUntil("B recording") { coordinator.state == .recording }
         let snapshotB = coordinator.snapshot
         let endedBefore = ended
@@ -784,35 +696,27 @@ final class DictationCoordinatorTests: XCTestCase {
         XCTAssertTrue(context.delivery.deliveries.isEmpty, outcome)
         XCTAssertFalse(FileManager.default.fileExists(atPath: original.path), outcome)
         XCTAssertTrue(FileManager.default.fileExists(atPath: replacement.path), outcome)
-        assertLeaseHeld(arbiter)
 
         context.clock.advance(by: 1)
-        if frozenStop { coordinator.stopRecording() }
-        else { coordinator.stopRecording(request: requestA) }
+        coordinator.stopRecording()
         await waitUntil("B trimming") { await trimmer.calls.count == (isTrimming ? 2 : 1) }
         let trimCall = await trimmer.calls.last
-        XCTAssertEqual(trimCall?.audioURL, replacement)
-        XCTAssertEqual(trimCall?.language, requestB.transcription.language)
+        XCTAssertEqual(trimCall?.audioURL.path, replacement.path)
+        XCTAssertEqual(trimCall?.language, "en")
         XCTAssertEqual(trimCall?.removeEdgeSilence, false)
         XCTAssertEqual(trimCall?.reduceInternalPauses, true)
         await trimmer.resolve(.unchanged(replacement))
         await waitUntil("B transcription") { await transcriber.callCount == (isTrimming ? 1 : 2) }
         let call = await transcriber.calls.last
-        XCTAssertEqual(call?.audioURL, replacement)
-        XCTAssertEqual(call?.configuration, requestB.transcription.configuration)
-        XCTAssertEqual(call?.apiKey, requestB.transcription.apiKey)
-        XCTAssertEqual(call?.prompt, requestB.transcription.prompt)
-        XCTAssertEqual(call?.language, requestB.transcription.language)
+        XCTAssertEqual(call?.audioURL.path, replacement.path)
+        XCTAssertEqual(call?.language, "en")
         XCTAssertEqual(recorder.startedInputs.last, inputB)
         await transcriber.succeed(with: "B result")
         await waitUntil("B capture cleanup") { !FileManager.default.fileExists(atPath: replacement.path) }
+        await waitUntil("B ended") { ended == endedBefore + 1 }
         XCTAssertEqual(context.delivery.deliveries.map { $0.0 }, ["B result"])
-        XCTAssertEqual(context.delivery.deliveries.first?.1, requestB.outputMode)
-        XCTAssertEqual(ended, endedBefore + 1)
+        XCTAssertEqual(context.delivery.deliveries.first?.1, .paste)
         XCTAssertEqual(finished, finishedBefore + 1)
-        let lease = arbiter.acquire(.connectionTest)
-        XCTAssertNotNil(lease)
-        if let lease { arbiter.release(lease) }
     }
 
     @MainActor
@@ -834,7 +738,7 @@ final class DictationCoordinatorTests: XCTestCase {
     }
 
     @MainActor
-    private func assertReentrantCompletion(boundary: String, outcome: String, frozenStop: Bool = false) async throws {
+    private func assertReentrantCompletion(boundary: String, outcome: String) async throws {
         let original = try temporaryAudioFile()
         let replacement = try temporaryAudioFile()
         let trimmed = try temporaryAudioFile()
@@ -843,11 +747,12 @@ final class DictationCoordinatorTests: XCTestCase {
         recorder.stopURL = original
         let transcriber = ControlledTranscriber()
         let trimmer = ControlledCaptureTrimmer()
-        let arbiter = SessionArbiter()
         let watchdog = SuspendedTestClock()
-        let context = makeContext(recorder: recorder, transcriber: transcriber, trimmer: trimmer, arbiter: arbiter, sleep: { _ in try await watchdog.sleep() })
+        let needsTrim = outcome == "noSpeech" || boundary == "lastAudioURL"
+        let context = makeContext(recorder: recorder, transcriber: transcriber, trimmer: trimmer,
+                                  preferences: applePreferences(trimLeadingAndTrailingSilence: needsTrim),
+                                  sleep: { _ in try await watchdog.sleep() })
         let coordinator = context.coordinator
-        let request = testRequest()
         var ended = 0
         var restarted = false
         var armed = false
@@ -858,7 +763,9 @@ final class DictationCoordinatorTests: XCTestCase {
             coordinator.cancelRecording()
             coordinator.dismissError()
             recorder.stopURL = replacement
-            coordinator.startRecording(request: self.replacementRequest(), trimLeadingAndTrailingSilence: false)
+            context.preferences.update(applePreferences(language: .english, outputMode: .paste,
+                                                        trimLeadingAndTrailingSilence: false))
+            coordinator.startRecording()
         }
         coordinator.onProcessingFinished = { if boundary == "processing" { restart() } }
         coordinator.onEvent = {
@@ -873,15 +780,13 @@ final class DictationCoordinatorTests: XCTestCase {
             }
             guard armed, !restarted else { return }
             if (boundary == "lastTranscript" && snapshot.lastTranscript == "A result") ||
-                (boundary == "lastAudioURL" && snapshot.lastAudioURL == trimmed) ||
+                (boundary == "lastAudioURL" && snapshot.lastAudioURL?.path == trimmed.path) ||
                 (boundary == "state" && snapshot.state == .idle) { restart() }
         }
-        let needsTrim = outcome == "noSpeech" || boundary == "lastAudioURL"
-        coordinator.startRecording(request: request, trimLeadingAndTrailingSilence: needsTrim)
+        coordinator.startRecording()
         await waitUntil("A recording") { coordinator.state == .recording }
         context.clock.advance(by: 1)
-        if frozenStop { coordinator.stopRecording() }
-        else { coordinator.stopRecording(request: request) }
+        coordinator.stopRecording()
         XCTAssertEqual(coordinator.state, .transcribing)
         guard coordinator.state == .transcribing else { coordinator.cancelRecording(); return }
         await waitUntil("A suspended") {
@@ -905,60 +810,32 @@ final class DictationCoordinatorTests: XCTestCase {
         await waitUntil("replacement recording") { coordinator.state == .recording }
         XCTAssertTrue(restarted, "\(boundary)/\(outcome)")
         XCTAssertEqual(ended, 1, "\(boundary)/\(outcome)")
-        assertLeaseHeld(arbiter)
         XCTAssertFalse(FileManager.default.fileExists(atPath: original.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: replacement.path))
         if let first = replacementSnapshots.first {
-            XCTAssertEqual(replacementSnapshots.map(\.state), [.requestingPermission, .recording])
+            XCTAssertEqual(replacementSnapshots.map(\.state), [.requestingPermission, .recording], "\(boundary)/\(outcome)")
             for snapshot in replacementSnapshots {
-                XCTAssertTrue(snapshot.state == .requestingPermission || snapshot.state == .recording)
                 XCTAssertEqual(snapshot.lastAudioURL, first.lastAudioURL)
                 XCTAssertEqual(snapshot.lastTranscript, first.lastTranscript)
             }
         } else { XCTFail("Missing replacement snapshots") }
         coordinator.onSnapshot = nil
         context.clock.advance(by: 1)
-        if frozenStop { coordinator.stopRecording() }
-        else { coordinator.stopRecording(request: request) }
+        coordinator.stopRecording()
         let expectedCalls = needsTrim ? 1 : 2
         await waitUntil("B transcription") { await transcriber.callCount == expectedCalls }
         await transcriber.succeed(with: "B result")
         await waitUntil("B cleanup") { !FileManager.default.fileExists(atPath: replacement.path) }
+        await waitUntil("B ended") { ended == 2 }
         XCTAssertEqual(context.delivery.deliveries.filter { $0.0 == "B result" }.count, 1)
-        XCTAssertEqual(ended, 2)
-        let lease = arbiter.acquire(.connectionTest)
-        XCTAssertNotNil(lease)
-        if let lease { arbiter.release(lease) }
     }
 
     @MainActor
-    private func assertLeaseHeld(_ arbiter: SessionArbiter) {
-        let competing = arbiter.acquire(.connectionTest)
-        XCTAssertNil(competing, "Replacement must retain exclusive ownership")
-        if let competing { arbiter.release(competing) }
-    }
-
-    private func replacementRequest() -> DictationRequest {
-        DictationRequest(transcription: TranscriptionRequest(
-            configuration: .init(name: "B", baseURL: "https://b.example.com/v1", path: "transcribe", model: "b-model"),
-            apiKey: "b-test-credential", prompt: "B prompt", language: "en"
-        ), cleanup: nil, outputMode: .paste)
-    }
-
-    @MainActor
-    private func recordAndStop(
-        _ context: Context,
-        cleanupEnabled: Bool = false,
-        cleanupFailurePolicy: CleanupFailurePolicy = .useRawTranscript
-    ) async {
+    private func recordAndStop(_ context: Context) async {
         context.coordinator.startRecording()
         await waitUntil("recording") { context.coordinator.state == .recording }
         context.clock.advance(by: 1)
-        stopCoordinator(
-            context.coordinator,
-            cleanupEnabled: cleanupEnabled,
-            cleanupFailurePolicy: cleanupFailurePolicy
-        )
+        context.coordinator.stopRecording()
         await waitUntil("terminal state") {
             context.coordinator.state == .idle || {
                 if case .error = context.coordinator.state { return true }
@@ -967,78 +844,43 @@ final class DictationCoordinatorTests: XCTestCase {
         }
     }
 
-    @MainActor
-    private func recordAndStop(_ context: Context, request: DictationRequest) async {
-        context.coordinator.startRecording()
-        await waitUntil("recording") { context.coordinator.state == .recording }
-        context.clock.advance(by: 1)
-        context.coordinator.stopRecording(request: request)
-        await waitUntil("terminal state") {
-            context.coordinator.state == .idle || {
-                if case .error = context.coordinator.state { return true }
-                return false
-            }()
-        }
-    }
-
-    private func testRequest() -> DictationRequest {
-        DictationRequest(
-            transcription: TranscriptionRequest(
-                configuration: testSTTConfiguration,
-                apiKey: "stt-secret",
-                prompt: nil,
-                language: "fr"
-            ),
-            cleanup: nil,
-            outputMode: .clipboard
-        )
-    }
-
-    private func workflowPlan(name: String, steps: [CleanupStep]) -> CleanupPlan {
-        CleanupPlan(
-            configuration: .openAIResponses,
-            apiKey: "cleanup-secret",
-            format: .responses,
-            failurePolicy: .stop,
-            kind: .workflow(id: UUID(), name: name),
-            steps: steps
-        )
+    /// A workflow of `steps` (name, instructions) selected for Apple cleanup.
+    private func workflowPreferences(name: String, steps: [(String, String)]) -> (AppPreferences, CleanupWorkflow) {
+        let prompts = steps.map { CleanupPrompt(name: $0.0, systemImageName: "wand.and.stars", instructions: $0.1) }
+        let workflow = CleanupWorkflow(name: name, promptIDs: prompts.map(\.id))
+        return (applePreferences(cleanup: .workflow(workflow.id), prompts: prompts, workflows: [workflow], failurePolicy: .stop), workflow)
     }
 
     @MainActor
     private func makeContext(
         recorder: any AudioRecording = RecorderSpy(),
-        transcriber: any SpeechTranscribing = TranscriberSpy(),
-        cleaner: any TextCleaning = CleanerSpy(),
+        transcriber: LocalSpeechFake = TranscriberSpy(),
+        cleaner: LocalCleanupFake = CleanerSpy(),
         trimmer: any AudioCaptureTrimming = PassthroughAudioCaptureTrimmer(),
         delivery: DeliverySpy = DeliverySpy(),
         permission: any MicrophonePermissionRequesting = PermissionSpy(),
-        arbiter: (any SessionArbitrating)? = nil,
+        preferences: AppPreferences = applePreferences(),
         sleep: @escaping (Duration) async throws -> Void = { duration in
             try await Task.sleep(for: duration)
         }
     ) -> Context {
         let clock = MutableDate()
         let logs = TestLogStore()
-        let dependencies = DictationDependencies(
-            audioRecorder: recorder,
-            audioCaptureTrimmer: trimmer,
-            microphonePermission: permission,
-            textDelivery: delivery,
-            transcriber: transcriber,
-            cleaner: cleaner,
-            logger: logs,
-            sessionArbiter: arbiter
+        let snapshot = PreferencesSnapshot(preferences)
+        let dependencies = dictationDependencies(
+            recorder: recorder, transcriber: transcriber, cleaner: cleaner, trimmer: trimmer,
+            delivery: delivery, permission: permission, logs: logs, preferences: snapshot
         )
         return Context(
             coordinator: DictationCoordinator(
                 dependencies: dependencies,
-                now: { clock.value },
+                now: { MainActor.assumeIsolated { clock.value } },
                 sleep: sleep
             ),
             clock: clock,
             logs: logs,
-            delivery: delivery
+            delivery: delivery,
+            preferences: snapshot
         )
     }
 }
@@ -1049,4 +891,5 @@ private struct Context {
     let clock: MutableDate
     let logs: TestLogStore
     let delivery: DeliverySpy
+    let preferences: PreferencesSnapshot
 }

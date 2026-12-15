@@ -33,7 +33,7 @@ final class PersistenceAndLoggingTests: XCTestCase {
         let json = """
         {"schemaVersion":8,"stt":{"id":"\(sttID.uuidString)","name":"Old STT","baseURL":"https://stt.example","path":"audio/transcriptions","model":"stt-model","authentication":"bearer","customHeaderName":"Authorization","timeout":20},"cleanupProvider":{"id":"\(tttID.uuidString)","name":"Old TTT","baseURL":"https://ttt.example","path":"chat/completions","model":"ttt-model","authentication":"apiKey","customHeaderName":"X-Key","timeout":30},"cleanupFormat":"chatCompletions","cleanupEnabled":true}
         """
-        let preferences = try JSONDecoder().decode(AppPreferences.self, from: Data(json.utf8))
+        let preferences = try loadedPreferences(Data(json.utf8))
         XCTAssertEqual(preferences.selectedSTTProviderID, .remote(sttID))
         XCTAssertEqual(preferences.selectedTTTProviderID, .remote(tttID))
         XCTAssertEqual(preferences.remoteProfile(for: .remote(sttID))?.stt?.model, "stt-model")
@@ -46,10 +46,11 @@ final class PersistenceAndLoggingTests: XCTestCase {
         let json = """
         {"schemaVersion":8,"stt":{"id":"\(sharedID.uuidString)","name":"STT","baseURL":"https://example.com","path":"audio/transcriptions","model":"stt","authentication":"bearer","customHeaderName":"Authorization","timeout":20},"cleanupProvider":{"id":"\(sharedID.uuidString)","name":"TTT","baseURL":"https://example.com","path":"responses","model":"ttt","authentication":"bearer","customHeaderName":"Authorization","timeout":20}}
         """
-        let preferences = try JSONDecoder().decode(AppPreferences.self, from: Data(json.utf8))
+        let stored = StoredPreferences(decoding: Data(json.utf8))
+        guard case .loaded(let preferences) = stored.result else { return XCTFail("Expected loaded preferences") }
         let cleanupID = try XCTUnwrap(preferences.selectedTTTProviderID?.remoteID)
         XCTAssertNotEqual(cleanupID, sharedID)
-        XCTAssertEqual(preferences.secretMigrationCopies[cleanupID], sharedID)
+        XCTAssertEqual(stored.secretMigrationCopies[cleanupID], sharedID)
     }
     func testPreferencesDefaultsAndRoundTrip() throws {
         var preferences = AppPreferences(dictationDictionary: ["  Symfony ", "CapRover", "Symfony", "  "])
@@ -85,9 +86,8 @@ final class PersistenceAndLoggingTests: XCTestCase {
     }
 
     func testMissingAudioInputSelectionDefaultsToMacOSSystemInput() throws {
-        let preferences = try JSONDecoder().decode(
-            AppPreferences.self,
-            from: Data("{\"schemaVersion\":12}".utf8)
+        let preferences = try loadedPreferences(
+            Data("{\"schemaVersion\":12}".utf8)
         )
 
         XCTAssertEqual(preferences.audioInputSelection, .systemDefault)
@@ -170,10 +170,15 @@ final class PersistenceAndLoggingTests: XCTestCase {
 
     func testMissingFieldsUseCurrentDefaults() throws {
         let data = Data("{\"schemaVersion\":4}".utf8)
-        let preferences = try JSONDecoder().decode(AppPreferences.self, from: data)
+        let preferences = try loadedPreferences(data)
 
-        XCTAssertEqual(preferences.stt, .openAITranscription)
-        XCTAssertEqual(preferences.cleanupProvider, .openAIResponses)
+        // The core mints the legacy profile ids; Swift reused the static configurations' ids.
+        var stt = ProviderConfiguration.openAITranscription
+        stt.id = preferences.stt.id
+        var cleanup = ProviderConfiguration.openAIResponses
+        cleanup.id = preferences.cleanupProvider.id
+        XCTAssertEqual(preferences.stt, stt)
+        XCTAssertEqual(preferences.cleanupProvider, cleanup)
         XCTAssertEqual(preferences.cleanupPrompt, AppPreferences.defaultCleanupPrompt)
         XCTAssertFalse(preferences.hasCompletedOnboarding)
         XCTAssertEqual(preferences.sttLanguage, .automatic)
@@ -187,9 +192,8 @@ final class PersistenceAndLoggingTests: XCTestCase {
         XCTAssertEqual(TranscriptionLanguage(legacyCode: "fr-FR"), .french)
         XCTAssertEqual(TranscriptionLanguage(legacyCode: "unknown"), .automatic)
 
-        let migrated = try JSONDecoder().decode(
-            AppPreferences.self,
-            from: Data("{\"schemaVersion\":6,\"sttPrompt\":\"legacy context\",\"dictationDictionary\":[\"  Symfony \",\"CapRover\",\"Symfony\",\"  \"],\"sttLanguage\":\"de-DE\",\"sttFavoriteLanguages\":[\"fr\",\"fr\",\"automatic\",\"invalid\",\"en\"]}".utf8)
+        let migrated = try loadedPreferences(
+            Data("{\"schemaVersion\":6,\"sttPrompt\":\"legacy context\",\"dictationDictionary\":[\"  Symfony \",\"CapRover\",\"Symfony\",\"  \"],\"sttLanguage\":\"de-DE\",\"sttFavoriteLanguages\":[\"fr\",\"fr\",\"automatic\",\"invalid\",\"en\"]}".utf8)
         )
 
         XCTAssertEqual(migrated.sttLanguage, .german)
@@ -203,23 +207,20 @@ final class PersistenceAndLoggingTests: XCTestCase {
         XCTAssertEqual(fresh.interfaceLanguage, .automatic)
         XCTAssertEqual(fresh.cleanupPromptMode, .localizedDefault)
 
-        let legacy = try JSONDecoder().decode(
-            AppPreferences.self,
-            from: Data("{\"schemaVersion\":4,\"cleanupPrompt\":\"\(AppPreferences.defaultCleanupPrompt)\"}".utf8)
+        let legacy = try loadedPreferences(
+            Data("{\"schemaVersion\":4,\"cleanupPrompt\":\"\(AppPreferences.defaultCleanupPrompt)\"}".utf8)
         )
         XCTAssertEqual(legacy.cleanupPromptMode, .legacyDefaultPendingChoice)
 
-        let custom = try JSONDecoder().decode(
-            AppPreferences.self,
-            from: Data("{\"schemaVersion\":4,\"cleanupPrompt\":\"Keep my wording\"}".utf8)
+        let custom = try loadedPreferences(
+            Data("{\"schemaVersion\":4,\"cleanupPrompt\":\"Keep my wording\"}".utf8)
         )
         XCTAssertEqual(custom.cleanupPromptMode, .custom)
     }
 
     func testSchemaFiveCustomPromptDecodesAsEditableLibraryEntry() throws {
-        let preferences = try JSONDecoder().decode(
-            AppPreferences.self,
-            from: Data("{\"schemaVersion\":5,\"cleanupPrompt\":\"Keep my wording\",\"cleanupPromptMode\":\"custom\"}".utf8)
+        let preferences = try loadedPreferences(
+            Data("{\"schemaVersion\":5,\"cleanupPrompt\":\"Keep my wording\",\"cleanupPromptMode\":\"custom\"}".utf8)
         )
 
         XCTAssertEqual(preferences.cleanupPrompts.count, 1)
@@ -230,14 +231,13 @@ final class PersistenceAndLoggingTests: XCTestCase {
 
     func testLegacyPreferencesSkipOnboarding() throws {
         let data = Data("{\"schemaVersion\":3}".utf8)
-        let preferences = try JSONDecoder().decode(AppPreferences.self, from: data)
+        let preferences = try loadedPreferences(data)
         XCTAssertTrue(preferences.hasCompletedOnboarding)
     }
 
     func testPreferencesMigratorRepairsLegacyAndLocalizedPrompts() throws {
-        let legacy = try JSONDecoder().decode(
-            AppPreferences.self,
-            from: Data("{\"schemaVersion\":4,\"cleanupPrompt\":\"\(AppPreferences.defaultCleanupPrompt)\"}".utf8)
+        let legacy = try loadedPreferences(
+            Data("{\"schemaVersion\":4,\"cleanupPrompt\":\"\(AppPreferences.defaultCleanupPrompt)\"}".utf8)
         )
         let migrated = PreferencesMigrator.migrate(legacy, localizedDefaultPrompt: "Prompt localized")
 
@@ -263,6 +263,19 @@ final class PersistenceAndLoggingTests: XCTestCase {
         preferences = AppPreferences()
         let unchanged = PreferencesMigrator.migrate(preferences, localizedDefaultPrompt: AppPreferences.defaultCleanupPrompt)
         XCTAssertEqual(unchanged, preferences)
+    }
+
+    func testFailedCoreTransformKeepsTheValueAndReportsIt() {
+        let preferences = AppPreferences(schemaVersion: 4)
+        var failures = 0
+        let thrown = FFIJSON.transform(preferences, { _ in throw StubError.failure }, onFailure: { failures += 1 })
+        let undecodable = FFIJSON.transform(preferences, { _ in "not json" }, onFailure: { failures += 1 })
+        XCTAssertEqual(thrown, preferences)
+        XCTAssertEqual(undecodable, preferences)
+        XCTAssertEqual(failures, 2)
+
+        _ = PreferencesMigrator.migrate(preferences, localizedDefaultPrompt: "Localized", onFailure: { failures += 1 })
+        XCTAssertEqual(failures, 2)
     }
 
     func testSafeLogMessages() {

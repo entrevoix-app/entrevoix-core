@@ -65,12 +65,20 @@ public struct AppleSpeechTranscriptionService: SpeechTranscribing {
 
     public func preflight(request: TranscriptionRequest) async throws {
         guard case .apple(let identifier, _) = request.target else { return }
+        try await preflight(localeIdentifier: identifier)
+    }
+
+    func preflight(localeIdentifier identifier: String?) async throws {
         guard SpeechTranscriber.isAvailable else { throw AppleProviderError(capability: .stt, reason: .unsupportedDevice) }
         _ = try await resources.reserve(locale: Locale(identifier: identifier ?? Locale.current.identifier))
     }
 
     public func transcribe(audioURL: URL, request: TranscriptionRequest) async throws -> String {
         guard case .apple(let identifier, let dictionary) = request.target else { throw AppleProviderError(capability: .stt, reason: .missingConfiguration) }
+        return try await transcribe(audioURL: audioURL, localeIdentifier: identifier, dictionary: dictionary)
+    }
+
+    func transcribe(audioURL: URL, localeIdentifier identifier: String?, dictionary: [String]) async throws -> String {
         let locale = try await resources.reserve(locale: Locale(identifier: identifier ?? Locale.current.identifier))
         let transcriber = SpeechTranscriber(locale: locale, preset: .transcription)
         let analyzer = SpeechAnalyzer(modules: [transcriber])

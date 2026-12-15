@@ -14,6 +14,10 @@ public struct AppleFoundationCleanupService: TextCleaning {
 
     public func preflight(request: CleanupRequest) async throws {
         guard case .apple(let localeIdentifier) = request.target else { return }
+        try Self.preflight(localeIdentifier: localeIdentifier)
+    }
+
+    static func preflight(localeIdentifier: String?) throws {
         let model = SystemLanguageModel.default
         switch model.availability {
         case .available: break
@@ -33,15 +37,7 @@ public struct AppleFoundationCleanupService: TextCleaning {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw AppleProviderError(capability: .ttt, reason: .missingConfiguration) }
         let instructions = Self.instructions(for: request)
         let input = CleanupTransformationPolicy.input(instructions: request.prompt, transcript: text)
-        let model = SystemLanguageModel(useCase: .general, guardrails: .permissiveContentTransformations)
-        let session = LanguageModelSession(model: model, instructions: instructions)
-        #if compiler(>=6.4)
-        let options = GenerationOptions(samplingMode: .greedy)
-        #else
-        let options = GenerationOptions(sampling: .greedy)
-        #endif
-        let response = try await session.respond(to: input, options: options)
-        let result = response.content.trimmingCharacters(in: .whitespacesAndNewlines)
+        let result = try await Self.respond(instructions: instructions, input: input).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !result.isEmpty else { throw AppleProviderError(capability: .ttt, reason: .missingConfiguration) }
         return CleanupTransformationPolicy.shouldUseRawTranscript(
             result: result,
@@ -50,6 +46,18 @@ public struct AppleFoundationCleanupService: TextCleaning {
             systemInstructions: instructions,
             input: input
         ) ? text.trimmingCharacters(in: .whitespacesAndNewlines) : result
+    }
+
+    /// One greedy answer from the on-device model, in a session started with `instructions`.
+    static func respond(instructions: String, input: String) async throws -> String {
+        let model = SystemLanguageModel(useCase: .general, guardrails: .permissiveContentTransformations)
+        let session = LanguageModelSession(model: model, instructions: instructions)
+        #if compiler(>=6.4)
+        let options = GenerationOptions(samplingMode: .greedy)
+        #else
+        let options = GenerationOptions(sampling: .greedy)
+        #endif
+        return try await session.respond(to: input, options: options).content
     }
 
     public func clean(text: String, configuration: ProviderConfiguration, apiKey: String, format: CleanupAPIFormat, prompt: String) async throws -> String {

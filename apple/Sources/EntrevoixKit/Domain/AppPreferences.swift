@@ -1,4 +1,5 @@
 import Foundation
+internal import EntrevoixFFI
 
 public struct AppPreferences: Codable, Equatable, Sendable {
     public static let currentSchemaVersion = 16
@@ -28,9 +29,6 @@ public struct AppPreferences: Codable, Equatable, Sendable {
     public var playFeedbackSounds: Bool
     public var updateChannel: UpdateChannel
     public var hasCompletedOnboarding: Bool
-    /// One-shot, in-memory key migration instructions for a malformed schema-8
-    /// payload where STT and TTT reused an identifier. This is never encoded.
-    public var secretMigrationCopies: [UUID: UUID]
 
     public init(
         schemaVersion: Int = AppPreferences.currentSchemaVersion,
@@ -87,7 +85,6 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         self.playFeedbackSounds = playFeedbackSounds
         self.updateChannel = updateChannel
         self.hasCompletedOnboarding = hasCompletedOnboarding
-        self.secretMigrationCopies = [:]
         normalizeProviderReferences()
     }
 
@@ -108,25 +105,32 @@ public struct AppPreferences: Codable, Equatable, Sendable {
     }
 
     public func isValidCleanupSelection(_ selection: CleanupTransformationSelection?) -> Bool {
-        guard let selection else { return false }
-        switch selection {
-        case .prompt(let id): return cleanupPrompts.contains { $0.id == id }
-        case .workflow(let id): return cleanupWorkflows.contains { $0.id == id && $0.isValid }
-        }
+        (try? preferencesIsValidCleanupSelection(
+            preferencesJson: FFIJSON.encode(self),
+            selectionJson: selection.map(FFIJSON.encode)
+        )) ?? false
     }
 
     public func cleanupFallbackSelection() -> CleanupTransformationSelection? {
-        if cleanupPrompts.contains(where: { $0.id == Self.defaultCleanupPromptID }) {
-            return .prompt(Self.defaultCleanupPromptID)
-        }
-        return cleanupPrompts.first.map { .prompt($0.id) }
+        (try? preferencesCleanupFallback(preferencesJson: FFIJSON.encode(self))).flatMap { FFIJSON.decode($0) }
     }
 
+    /// Also normalizes provider references, as the core always runs both.
     public mutating func normalizeCleanupSelection() {
-        guard let activeCleanupSelection, !isValidCleanupSelection(activeCleanupSelection) else { return }
-        self.activeCleanupSelection = cleanupFallbackSelection()
-        if self.activeCleanupSelection == nil {
-            cleanupEnabled = false
+        self = FFIJSON.transform(self, preferencesNormalized)
+    }
+
+    /// Adopts a synchronized prompt and workflow library, keeping a valid selection.
+    public mutating func applyRemoteCleanupLibrary(_ library: CleanupLibrary) {
+        self = FFIJSON.transform(self) {
+            try preferencesApplyingRemoteCleanupLibrary(preferencesJson: $0, libraryJson: FFIJSON.encode(library))
+        }
+    }
+
+    /// Restores the single localized default prompt.
+    public mutating func resetCleanupLibrary(localizedDefaultPrompt: String) {
+        self = FFIJSON.transform(self) {
+            try cleanupLibraryReset(preferencesJson: $0, localizedDefaultPrompt: localizedDefaultPrompt)
         }
     }
 
@@ -172,20 +176,9 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         }
     }
 
+    /// Leaves the cleanup selection as given; `normalizeCleanupSelection()` runs both rules.
     public mutating func normalizeProviderReferences() {
-        providerCatalog = providerCatalog.reduce(into: []) { result, entry in
-            if entry.id == .apple {
-                if !result.contains(where: { $0.id == .apple }) { result.append(entry) }
-            } else if !result.contains(where: { $0.id == entry.id }) { result.append(entry) }
-        }
-        providerCatalog = providerCatalog.map { entry in
-            guard case .remote(var profile) = entry else { return entry }
-            profile.normalizeFixedProviderFields()
-            return .remote(profile)
-        }
-        if provider(for: selectedSTTProviderID) == nil { selectedSTTProviderID = nil }
-        if provider(for: selectedTTTProviderID) == nil { selectedTTTProviderID = nil }
-        if selectedTTTProviderID == nil { cleanupEnabled = false }
+        self = FFIJSON.transform(self, preferencesProviderReferencesNormalized)
     }
 
     private mutating func replaceRemoteCapability(identifier: ProviderIdentifier?, configuration: ProviderConfiguration, capability: ProviderCapability) {
@@ -206,80 +199,17 @@ public struct AppPreferences: Codable, Equatable, Sendable {
     }
 
     public static func normalizedDictationDictionary(_ terms: [String]) -> [String] {
-        var seen = Set<String>()
-        return terms.compactMap { rawTerm in
-            let term = rawTerm.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !term.isEmpty, seen.insert(term).inserted else { return nil }
-            return term
-        }
+        dictationDictionaryNormalized(terms: terms)
     }
 
+    // Decoding is synthesized and reads only the current schema, as the core writes it.
+    // Stored and legacy payloads go through `StoredPreferences`.
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, interfaceLanguage, providerCatalog, selectedSTTProviderID, selectedTTTProviderID
         case sttLanguage, sttFavoriteLanguages, dictationDictionary, audioInputSelection, trimLeadingAndTrailingSilence, reduceLongInternalPauses, triggerMode, cleanupEnabled
-        case cleanupPrompts, cleanupWorkflows, activeCleanupSelection, activeCleanupPromptID
+        case cleanupPrompts, cleanupWorkflows, activeCleanupSelection
         case cleanupPrompt, cleanupPromptMode, cleanupFailurePolicy
         case outputMode, launchAtLogin, playFeedbackSounds, updateChannel, hasCompletedOnboarding
-        // Schema 8 keys, intentionally decode-only.
-        case stt, cleanupProvider, cleanupFormat
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        let sourceVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 8
-        schemaVersion = sourceVersion
-        interfaceLanguage = try c.decodeIfPresent(InterfaceLanguage.self, forKey: .interfaceLanguage) ?? .automatic
-        if let catalogue = try c.decodeIfPresent([ProviderCatalogEntry].self, forKey: .providerCatalog) {
-            providerCatalog = catalogue
-            selectedSTTProviderID = try c.decodeIfPresent(ProviderIdentifier.self, forKey: .selectedSTTProviderID)
-            selectedTTTProviderID = try c.decodeIfPresent(ProviderIdentifier.self, forKey: .selectedTTTProviderID)
-            secretMigrationCopies = [:]
-        } else {
-            let legacySTT = try c.decodeIfPresent(ProviderConfiguration.self, forKey: .stt) ?? .openAITranscription
-            let legacyTTT = try c.decodeIfPresent(ProviderConfiguration.self, forKey: .cleanupProvider) ?? .openAIResponses
-            let legacyFormat = try c.decodeIfPresent(CleanupAPIFormat.self, forKey: .cleanupFormat) ?? .responses
-            var sttProfile = RemoteProviderProfile(id: legacySTT.id, kind: .openAICompatible, name: legacySTT.name, baseURL: legacySTT.baseURL, authentication: legacySTT.authentication, customHeaderName: legacySTT.customHeaderName, timeout: legacySTT.timeout, stt: STTCapability(path: legacySTT.path, model: legacySTT.model))
-            // A corrupted old payload can use the same UUID for both secrets. A fresh ID
-            // prevents one catalogue entry from silently replacing the other.
-            let cleanupID = legacyTTT.id == legacySTT.id ? UUID() : legacyTTT.id
-            let cleanupProfile = RemoteProviderProfile(id: cleanupID, kind: .openAICompatible, name: legacyTTT.name, baseURL: legacyTTT.baseURL, authentication: legacyTTT.authentication, customHeaderName: legacyTTT.customHeaderName, timeout: legacyTTT.timeout, ttt: TTTCapability(path: legacyTTT.path, model: legacyTTT.model, format: legacyFormat))
-            sttProfile.normalizeFixedOpenAIFields()
-            providerCatalog = [.remote(sttProfile), .remote(cleanupProfile)]
-            selectedSTTProviderID = .remote(sttProfile.id)
-            selectedTTTProviderID = .remote(cleanupProfile.id)
-            secretMigrationCopies = cleanupID == legacyTTT.id ? [:] : [cleanupID: legacyTTT.id]
-        }
-        if let raw = try? c.decode(String.self, forKey: .sttLanguage) { sttLanguage = TranscriptionLanguage(legacyCode: raw) } else { sttLanguage = .automatic }
-        if let raw = try? c.decode([String].self, forKey: .sttFavoriteLanguages) { sttFavoriteLanguages = Self.normalizedFavoriteLanguages(raw.map(TranscriptionLanguage.init(legacyCode:))) } else { sttFavoriteLanguages = [.french, .english] }
-        if sttLanguage != .automatic && !sttFavoriteLanguages.contains(sttLanguage) { sttFavoriteLanguages.append(sttLanguage) }
-        dictationDictionary = Self.normalizedDictationDictionary(try c.decodeIfPresent([String].self, forKey: .dictationDictionary) ?? [])
-        audioInputSelection = try c.decodeIfPresent(AudioInputSelection.self, forKey: .audioInputSelection) ?? .systemDefault
-        trimLeadingAndTrailingSilence = try c.decodeIfPresent(Bool.self, forKey: .trimLeadingAndTrailingSilence) ?? true
-        reduceLongInternalPauses = try c.decodeIfPresent(Bool.self, forKey: .reduceLongInternalPauses) ?? false
-        triggerMode = try c.decodeIfPresent(TriggerMode.self, forKey: .triggerMode) ?? .pushToTalk
-        cleanupEnabled = try c.decodeIfPresent(Bool.self, forKey: .cleanupEnabled) ?? true
-        cleanupPrompt = try c.decodeIfPresent(String.self, forKey: .cleanupPrompt) ?? Self.defaultCleanupPrompt
-        if let mode = try c.decodeIfPresent(CleanupPromptMode.self, forKey: .cleanupPromptMode) { cleanupPromptMode = mode } else { cleanupPromptMode = cleanupPrompt == Self.defaultCleanupPrompt ? .legacyDefaultPendingChoice : .custom }
-        if let prompts = try c.decodeIfPresent([CleanupPrompt].self, forKey: .cleanupPrompts) {
-            cleanupPrompts = prompts
-        } else {
-            let prompt = CleanupPrompt(name: cleanupPromptMode == .custom ? "Existing Prompt" : "Standard", systemImageName: cleanupPromptMode == .custom ? "text.badge.checkmark" : "wand.and.stars", instructions: cleanupPrompt)
-            cleanupPrompts = [prompt]
-        }
-        cleanupWorkflows = try c.decodeIfPresent([CleanupWorkflow].self, forKey: .cleanupWorkflows) ?? []
-        if c.contains(.activeCleanupSelection) {
-            activeCleanupSelection = try c.decodeIfPresent(CleanupTransformationSelection.self, forKey: .activeCleanupSelection)
-        } else {
-            activeCleanupSelection = (try c.decodeIfPresent(UUID.self, forKey: .activeCleanupPromptID)).map(CleanupTransformationSelection.prompt)
-                ?? cleanupPrompts.first.map { .prompt($0.id) }
-        }
-        cleanupFailurePolicy = try c.decodeIfPresent(CleanupFailurePolicy.self, forKey: .cleanupFailurePolicy) ?? .useRawTranscript
-        outputMode = try c.decodeIfPresent(OutputMode.self, forKey: .outputMode) ?? .clipboard
-        launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false
-        playFeedbackSounds = try c.decodeIfPresent(Bool.self, forKey: .playFeedbackSounds) ?? true
-        updateChannel = (try? c.decode(UpdateChannel.self, forKey: .updateChannel)) ?? .stable
-        hasCompletedOnboarding = try c.decodeIfPresent(Bool.self, forKey: .hasCompletedOnboarding) ?? (sourceVersion < 4)
-        normalizeProviderReferences()
     }
 
     public func encode(to encoder: Encoder) throws {

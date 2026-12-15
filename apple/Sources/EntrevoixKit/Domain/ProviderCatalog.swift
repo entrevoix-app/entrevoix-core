@@ -1,4 +1,5 @@
 import Foundation
+internal import EntrevoixFFI
 
 /// A stable reference to a provider stored in the user's catalogue.
 public enum ProviderIdentifier: Codable, Equatable, Hashable, Sendable, Identifiable {
@@ -34,14 +35,18 @@ public struct STTCapability: Codable, Equatable, Sendable {
     public var uploadFormat: AudioUploadFormat
 
     public init(
-        path: String = "audio/transcriptions",
-        model: String = "gpt-transcribe",
-        uploadFormat: AudioUploadFormat = .wav
+        path: String = STTCapability.coreDefault.path,
+        model: String = STTCapability.coreDefault.model,
+        uploadFormat: AudioUploadFormat = STTCapability.coreDefault.uploadFormat
     ) {
         self.path = path
         self.model = model
         self.uploadFormat = uploadFormat
     }
+
+    @usableFromInline static let coreDefault = FFIJSON.constant(
+        remoteProviderCapabilityDefault(capability: .stt), as: STTCapability.self
+    )
 
     private enum CodingKeys: String, CodingKey {
         case path, model, uploadFormat
@@ -60,11 +65,19 @@ public struct TTTCapability: Codable, Equatable, Sendable {
     public var model: String
     public var format: CleanupAPIFormat
 
-    public init(path: String = "responses", model: String = "gpt-5-mini", format: CleanupAPIFormat = .responses) {
+    public init(
+        path: String = TTTCapability.coreDefault.path,
+        model: String = TTTCapability.coreDefault.model,
+        format: CleanupAPIFormat = TTTCapability.coreDefault.format
+    ) {
         self.path = path
         self.model = model
         self.format = format
     }
+
+    @usableFromInline static let coreDefault = FFIJSON.constant(
+        remoteProviderCapabilityDefault(capability: .ttt), as: TTTCapability.self
+    )
 }
 
 public struct RemoteProviderProfile: Codable, Equatable, Sendable, Identifiable {
@@ -105,49 +118,28 @@ public struct RemoteProviderProfile: Codable, Equatable, Sendable, Identifiable 
     }
 
     public static func openAI(id: UUID = UUID(), name: String = "OpenAI") -> Self {
-        Self(id: id, kind: .openAI, name: name, baseURL: "https://api.openai.com/v1", stt: STTCapability(), ttt: TTTCapability())
+        preset(.openAi, id: id, name: name)
     }
 
     public static func compatible(id: UUID = UUID(), name: String = "OpenAI-compatible") -> Self {
-        Self(id: id, kind: .openAICompatible, name: name, baseURL: "", stt: STTCapability(), ttt: nil)
+        preset(.openAiCompatible, id: id, name: name)
     }
 
     public static func anthropic(id: UUID = UUID(), name: String = "Anthropic") -> Self {
-        Self(
-            id: id,
-            kind: .anthropic,
-            name: name,
-            baseURL: "https://api.anthropic.com/v1",
-            authentication: .apiKey,
-            customHeaderName: "x-api-key",
-            modelsPath: "",
-            stt: nil,
-            ttt: TTTCapability(path: "messages", model: "claude-sonnet-5", format: .anthropicMessages)
-        )
+        preset(.anthropic, id: id, name: name)
     }
 
+    private static func preset(_ kind: EntrevoixFFI.RemoteProviderKind, id: UUID, name: String) -> Self {
+        var profile = FFIJSON.constant(remoteProviderProfileNew(kind: kind), as: Self.self)
+        profile.id = id
+        profile.name = name
+        return profile
+    }
+
+    /// Locks the fields an OpenAI or Anthropic preset does not let the user change.
     public mutating func normalizeFixedProviderFields() {
-        switch kind {
-        case .openAI:
-            baseURL = "https://api.openai.com/v1"
-            authentication = .bearer
-            customHeaderName = "Authorization"
-            modelsPath = "models"
-            if stt != nil { stt?.path = "audio/transcriptions" }
-            if var ttt {
-                ttt.path = ttt.format == .chatCompletions ? "chat/completions" : "responses"
-                self.ttt = ttt
-            }
-        case .anthropic:
-            baseURL = "https://api.anthropic.com/v1"
-            authentication = .apiKey
-            customHeaderName = "x-api-key"
-            modelsPath = ""
-            stt = nil
-            let model = ttt?.model ?? "claude-sonnet-5"
-            ttt = TTTCapability(path: "messages", model: model, format: .anthropicMessages)
-        case .openAICompatible:
-            break
+        self = FFIJSON.transform(self) {
+            try remoteProviderValidated(profileJson: $0, apiKey: "", existingNames: []).normalizedProfileJson
         }
     }
 
@@ -274,20 +266,24 @@ public enum ProviderValidationIssue: Equatable, Sendable {
 }
 
 public extension RemoteProviderProfile {
+    /// The issues of the profile once its preset fields are locked.
     func validationIssues(apiKey: String, existingNames: [String] = []) -> [ProviderValidationIssue] {
-        var issues: [ProviderValidationIssue] = []
-        let normalizedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if normalizedName.isEmpty { issues.append(.missingName) }
-        if existingNames.contains(where: { $0.caseInsensitiveCompare(normalizedName) == .orderedSame }) { issues.append(.duplicateName) }
-        if URLComponents(string: baseURL.trimmingCharacters(in: .whitespacesAndNewlines))?.url == nil { issues.append(.invalidEndpoint) }
-        if stt == nil && ttt == nil { issues.append(.missingCapability) }
-        for capability in [stt.map { ($0.path, $0.model) }, ttt.map { ($0.path, $0.model) }].compactMap({ $0 }) {
-            if capability.0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { issues.append(.missingRoute) }
-            if capability.1.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { issues.append(.missingModel) }
+        // A profile the core cannot read is never saveable.
+        guard let validation = try? remoteProviderValidated(
+            profileJson: FFIJSON.encode(self), apiKey: apiKey, existingNames: existingNames
+        ) else { return [.invalidEndpoint] }
+        return validation.issues.map {
+            switch $0 {
+            case .missingName: .missingName
+            case .duplicateName: .duplicateName
+            case .invalidEndpoint: .invalidEndpoint
+            case .missingCapability: .missingCapability
+            case .missingRoute: .missingRoute
+            case .missingModel: .missingModel
+            case .missingHeaderName: .missingHeaderName
+            case .missingApiKey: .missingAPIKey
+            }
         }
-        if authentication == .apiKey && customHeaderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { issues.append(.missingHeaderName) }
-        if authentication != .none && apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { issues.append(.missingAPIKey) }
-        return issues
     }
 }
 

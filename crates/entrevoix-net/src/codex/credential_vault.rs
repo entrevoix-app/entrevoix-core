@@ -93,6 +93,29 @@ impl CodexCredentialsStoring for CodexCredentialVault {
     }
 }
 
+impl CodexCredentialVault {
+    /// Taken before a login so `save_if_generation` can drop it if a save happened since.
+    pub fn generation(&self) -> u64 {
+        self.state().generation
+    }
+
+    /// Saves `credentials` unless another save (a disconnect or newer login) happened since
+    /// `generation` was read; then fails with `Cancelled` and stores nothing.
+    pub fn save_if_generation(
+        &self,
+        credentials: &CodexCredentials,
+        generation: u64,
+    ) -> Result<(), PortError> {
+        let mut state = self.state();
+        if state.generation != generation {
+            return Err(PortError::Cancelled);
+        }
+        state.generation = state.generation.wrapping_add(1);
+        state.cached = Some(credentials.clone());
+        self.persist(Some(credentials))
+    }
+}
+
 #[async_trait]
 impl CodexAccessTokenProviding for CodexCredentialVault {
     async fn valid_credentials(&self) -> Result<CodexCredentials, PortError> {

@@ -8,7 +8,8 @@ use entrevoix_core::domain::{
     self as d, AudioInputStartResult, AudioUploadFormat, CleanupPromptImportError,
     CleanupPromptValidationError, CleanupWorkflowValidationError, OutputMode, PortError,
     ProviderCapability, ProviderUnavailabilityReason, ProviderUnavailableError,
-    ProviderValidationIssue, RemoteProviderKind, TextDeliveryResult, UserFacingErrorMessage,
+    ProviderValidationIssue, RemoteProviderKind, TextDeliveryResult, UpdateChannel,
+    UserFacingErrorMessage,
 };
 use entrevoix_core::ports::AudioCaptureTrimResult as CoreTrimResult;
 
@@ -49,6 +50,13 @@ pub enum RemoteProviderKind {
     OpenAI,
     OpenAICompatible,
     Anthropic,
+}
+
+#[uniffi::remote(Enum)]
+pub enum UpdateChannel {
+    Stable,
+    ReleaseCandidate,
+    Development,
 }
 
 #[uniffi::remote(Enum)]
@@ -421,6 +429,8 @@ pub enum DictationEvent {
     SessionEnded,
     /// FFI-only: an active session was cancelled (Swift plays `recordingCancelled`).
     RecordingCancelled,
+    /// FFI-only: the core's `on_processing_finished`, sent after `SessionEnded`.
+    ProcessingFinished,
 }
 
 impl From<app::DictationEvent> for DictationEvent {
@@ -527,6 +537,16 @@ impl From<CoreTrimResult> for AudioCaptureTrimResult {
                 path: path.to_string_lossy().into_owned(),
             },
             CoreTrimResult::NoSpeechDetected => Self::NoSpeechDetected,
+        }
+    }
+}
+
+impl From<AudioCaptureTrimResult> for CoreTrimResult {
+    fn from(result: AudioCaptureTrimResult) -> Self {
+        match result {
+            AudioCaptureTrimResult::Unchanged { path } => Self::Unchanged(path.into()),
+            AudioCaptureTrimResult::Trimmed { path } => Self::Trimmed(path.into()),
+            AudioCaptureTrimResult::NoSpeechDetected => Self::NoSpeechDetected,
         }
     }
 }

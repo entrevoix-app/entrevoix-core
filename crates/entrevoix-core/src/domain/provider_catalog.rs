@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use unicode_normalization::UnicodeNormalization;
 use url::Url;
 use uuid::Uuid;
 
@@ -322,10 +323,11 @@ impl RemoteProviderProfile {
         if normalized_name.is_empty() {
             issues.push(ProviderValidationIssue::MissingName);
         }
-        let lowercase_name = normalized_name.to_lowercase();
+        // Swift `caseInsensitiveCompare`: full case folding over canonically equivalent strings.
+        let folded_name: String = normalized_name.nfd().collect();
         if existing_names
             .iter()
-            .any(|name| name.to_lowercase() == lowercase_name)
+            .any(|name| unicase::eq(name.nfd().collect::<String>().as_str(), &folded_name))
         {
             issues.push(ProviderValidationIssue::DuplicateName);
         }
