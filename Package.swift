@@ -16,7 +16,9 @@ let package = Package(
     name: "entrevoix-core",
     platforms: [.macOS(.v26)],
     products: [
-        .library(name: "EntrevoixFFI", targets: ["EntrevoixFFI"])
+        .library(name: "EntrevoixFFI", targets: ["EntrevoixFFI"]),
+        .library(name: "EntrevoixKit", targets: ["EntrevoixKit"]),
+        .library(name: "EntrevoixAppleKit", targets: ["EntrevoixAppleKit"]),
     ],
     targets: [
         binary,
@@ -24,6 +26,22 @@ let package = Package(
             name: "EntrevoixFFI",
             dependencies: ["EntrevoixCoreFFI"],
             path: "apple/Sources/EntrevoixFFI"
+        ),
+        .target(name: "EntrevoixKit", path: "apple/Sources/EntrevoixKit"),
+        .target(
+            name: "EntrevoixAppleKit",
+            dependencies: ["EntrevoixKit"],
+            path: "apple/Sources/EntrevoixAppleKit"
+        ),
+        .testTarget(
+            name: "EntrevoixKitTests",
+            dependencies: ["EntrevoixKit"],
+            path: "apple/Tests/EntrevoixKitTests"
+        ),
+        .testTarget(
+            name: "EntrevoixAppleKitTests",
+            dependencies: ["EntrevoixKit", "EntrevoixAppleKit"],
+            path: "apple/Tests/EntrevoixAppleKitTests"
         ),
     ]
 )
