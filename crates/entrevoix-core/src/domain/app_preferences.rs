@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use unicode_normalization::UnicodeNormalization;
 
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -449,10 +450,11 @@ impl AppPreferences {
     }
 
     /// Trims terms and drops empty and duplicate ones, keeping the first occurrence.
+    /// Duplicates are canonically equivalent strings, as Swift `String ==` compares them.
     pub fn normalized_dictation_dictionary(terms: &[String]) -> Vec<String> {
         let mut result: Vec<String> = Vec::new();
         for term in terms.iter().map(|term| term.trim()) {
-            if !term.is_empty() && !result.iter().any(|existing| existing == term) {
+            if !term.is_empty() && !result.iter().any(|existing| existing.nfd().eq(term.nfd())) {
                 result.push(term.to_owned());
             }
         }

@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
+use unicode_segmentation::UnicodeSegmentation;
 
 use uuid::Uuid;
 
@@ -564,7 +565,7 @@ impl Shared {
         let text = job.handle.run_port(transcription).await?;
         let _isolated = self.isolation.enter();
         guard_active!(self, session_id, Ok(()));
-        let character_count = text.chars().count();
+        let character_count = text.graphemes(true).count();
         self.log(&format!(
             "STT connection test succeeded ({character_count} chars)"
         ));

@@ -88,7 +88,8 @@ impl StopFixture {
         let url = audio_file();
         let recorder = Arc::new(RecorderSpy::default());
         recorder.state().stop_url = Some(url.clone());
-        let transcriber = Arc::new(TranscriberSpy::new(Ok("ok".to_owned())));
+        // Two graphemes, three chars: the count must follow Swift `String.count`.
+        let transcriber = Arc::new(TranscriberSpy::new(Ok("e\u{301}k".to_owned())));
         let arbiter = Arc::new(SessionArbiter::new());
         let clock = Arc::new(TestClock::default());
         let coordinator = make_coordinator(

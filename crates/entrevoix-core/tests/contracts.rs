@@ -392,3 +392,16 @@ mod log_safe_debug {
         }
     }
 }
+
+#[test]
+fn dictionary_drops_canonically_equivalent_terms_like_swift() {
+    let terms = [
+        "caf\u{e9}".to_owned(),
+        " cafe\u{301} ".to_owned(),
+        "Caf\u{e9}".to_owned(),
+    ];
+    assert_eq!(
+        AppPreferences::normalized_dictation_dictionary(&terms),
+        ["caf\u{e9}".to_owned(), "Caf\u{e9}".to_owned()]
+    );
+}
