@@ -13,7 +13,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The full CI suite on the dispatched commit; the release commit only changes the two pins.
+  ci:
+    uses: ./.github/workflows/ci.yml
+
   release:
+    needs: ci
     runs-on: macos-26
     permissions:
       contents: write
@@ -22,6 +27,7 @@ jobs:
       TAG: v${{ inputs.version }}
       ZIP: EntrevoixCoreFFI.xcframework.zip
       GH_TOKEN: ${{ github.token }}
+      XCODE: "26.2"
     steps:
       - name: Refuse unless run from main
         if: github.ref != 'refs/heads/main'
@@ -30,6 +36,13 @@ jobs:
           exit 1
 
       - uses: actions/checkout@v7
+
+      - name: Select the pinned Xcode
+        run: |
+          sudo xcode-select -s "/Applications/Xcode_$XCODE.app" \
+            || { echo "::error::Xcode $XCODE missing:"; ls /Applications | grep Xcode; exit 1; }
+          xcodebuild -version
+          swift --version
 
       - name: Check version and tag
         run: |
@@ -52,6 +65,19 @@ jobs:
 
       - name: Committed bindings match the build
         run: git diff --exit-code apple/Sources/EntrevoixFFI
+
+      - name: Build and test the Swift package against the new binary
+        env:
+          ENTREVOIX_CORE_LOCAL: "1"
+        run: |
+          swift build -Xswiftc -warnings-as-errors
+          swift test -Xswiftc -warnings-as-errors
+
+      # Before pinning: releaseURL is still empty, so the path dependency uses the local binary.
+      - name: Consumer smoke check (local checkout)
+        run: |
+          scripts/smoke-consumer.sh ".package(path: \"$GITHUB_WORKSPACE\")" \
+            "$(basename "$GITHUB_WORKSPACE" | tr '[:upper:]' '[:lower:]')"
 
       - name: Zip and checksum
         run: |
@@ -76,16 +102,19 @@ jobs:
           git diff --stat -- Package.swift
           [ "$(git diff --numstat -- Package.swift)" = "$(printf '2\t2\tPackage.swift')" ]
 
-      - name: Commit, push to main and tag
+      # Tag, release and smoke-check before main moves, so a failure never leaves main
+      # pointing at an asset that does not exist.
+      - name: Commit and push the tag
+        id: tag
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "chore(release): $TAG" -- Package.swift
-          git push origin HEAD:main
           git tag "$TAG"
           git push origin "refs/tags/$TAG"
 
       - name: Publish the GitHub release
+        id: publish
         run: |
           gh release create "$TAG" "$ZIP" --verify-tag --title "$TAG" --notes "EntrevoixCoreFFI $TAG for Apple platforms.
 
@@ -97,27 +126,20 @@ jobs:
 
           Then depend on the \`EntrevoixFFI\` product. The binary checksum is \`$CHECKSUM\`."
 
-      - name: Consumer smoke check
+      # A tag without a release would block a rerun at "Check version and tag".
+      - name: Remove the tag when the release was not published
+        if: failure() && steps.tag.outcome == 'success' && steps.publish.outcome != 'success'
         run: |
-          dir=$(mktemp -d)
-          mkdir -p "$dir/Sources/Smoke"
-          cat > "$dir/Package.swift" <<EOF
-          // swift-tools-version: 6.2
-          import PackageDescription
+          gh release delete "$TAG" --yes || true
+          git push origin ":refs/tags/$TAG"
 
-          let package = Package(
-              name: "Smoke",
-              platforms: [.macOS(.v26)],
-              dependencies: [
-                  .package(url: "https://github.com/$GITHUB_REPOSITORY.git", exact: "$VERSION")
-              ],
-              targets: [
-                  .executableTarget(
-                      name: "Smoke",
-                      dependencies: [.product(name: "EntrevoixFFI", package: "entrevoix-core")]
-                  )
-              ]
-          )
-          EOF
-          printf 'import EntrevoixFFI\n\nprint("EntrevoixFFI imported")\n' > "$dir/Sources/Smoke/main.swift"
-          swift build --package-path "$dir"
+      - name: Consumer smoke check (released URL)
+        run: |
+          scripts/smoke-consumer.sh \
+            ".package(url: \"https://github.com/$GITHUB_REPOSITORY.git\", exact: \"$VERSION\")" \
+            entrevoix-core
+
+      - name: Fast-forward main to the release commit
+        run: |
+          git push origin HEAD:main \
+            || { echo "::error::main moved; merge $TAG into main by hand"; exit 1; }
