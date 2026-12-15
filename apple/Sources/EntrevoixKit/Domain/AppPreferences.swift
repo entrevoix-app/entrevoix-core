@@ -176,9 +176,9 @@ public struct AppPreferences: Codable, Equatable, Sendable {
         }
     }
 
-    /// Also normalizes the cleanup selection, as the core always runs both.
+    /// Leaves the cleanup selection as given; `normalizeCleanupSelection()` runs both rules.
     public mutating func normalizeProviderReferences() {
-        self = FFIJSON.transform(self, preferencesNormalized)
+        self = FFIJSON.transform(self, preferencesProviderReferencesNormalized)
     }
 
     private mutating func replaceRemoteCapability(identifier: ProviderIdentifier?, configuration: ProviderConfiguration, capability: ProviderCapability) {

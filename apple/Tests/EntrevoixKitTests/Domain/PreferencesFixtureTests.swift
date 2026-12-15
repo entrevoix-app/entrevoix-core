@@ -132,6 +132,14 @@ final class CoreRuleBridgeTests: XCTestCase {
         XCTAssertFalse(preferences.cleanupEnabled)
     }
 
+    func testInitKeepsAnInvalidCleanupSelectionUntilItIsNormalized() {
+        let dangling = CleanupTransformationSelection.workflow(UUID())
+        var preferences = AppPreferences(cleanupWorkflows: [], activeCleanupSelection: dangling)
+        XCTAssertEqual(preferences.activeCleanupSelection, dangling)
+        preferences.normalizeCleanupSelection()
+        XCTAssertEqual(preferences.activeCleanupSelection, preferences.cleanupFallbackSelection())
+    }
+
     func testCodexDefaultModelComesFromTheCore() {
         XCTAssertEqual(CodexModel.allCases.first, CodexProviderProfile().model)
         XCTAssertEqual(CodexProviderProfile().model, .gpt56Luna)

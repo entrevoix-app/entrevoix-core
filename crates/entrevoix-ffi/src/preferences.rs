@@ -97,6 +97,17 @@ pub fn preferences_normalized(preferences_json: String) -> Result<String, Entrev
     Ok(encode(&preferences))
 }
 
+/// Only `normalizeProviderReferences`, as `AppPreferences.init` runs it: the cleanup
+/// selection is kept as given.
+#[uniffi::export]
+pub fn preferences_provider_references_normalized(
+    preferences_json: String,
+) -> Result<String, EntrevoixError> {
+    let mut preferences: AppPreferences = serde_json::from_str(&preferences_json)?;
+    preferences.normalize_provider_references();
+    Ok(encode(&preferences))
+}
+
 /// `cleanupFallbackSelection()`: the selection JSON, or `None` when there is no prompt.
 #[uniffi::export]
 pub fn preferences_cleanup_fallback(
@@ -528,6 +539,15 @@ mod tests {
         let normalized: AppPreferences =
             serde_json::from_str(&preferences_normalized(full.to_string()).unwrap()).unwrap();
         assert_eq!(normalized.selected_stt_provider_id, None);
+        let references_only: AppPreferences = serde_json::from_str(
+            &preferences_provider_references_normalized(full.to_string()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(references_only.selected_stt_provider_id, None);
+        assert_eq!(
+            references_only.active_cleanup_selection.map(|s| encode(&s)),
+            Some(full["activeCleanupSelection"].to_string())
+        );
         let fallback = preferences_cleanup_fallback(full.to_string()).unwrap();
         assert_eq!(
             normalized.active_cleanup_selection.map(|s| encode(&s)),

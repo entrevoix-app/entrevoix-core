@@ -9536,6 +9536,18 @@ public func preferencesNormalized(preferencesJson: String)throws  -> String  {
 })
 }
 /**
+ * Only `normalizeProviderReferences`, as `AppPreferences.init` runs it: the cleanup
+ * selection is kept as given.
+ */
+public func preferencesProviderReferencesNormalized(preferencesJson: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeEntrevoixError_lift) {
+        uniffiCallStatus in
+    uniffi_entrevoix_ffi_fn_func_preferences_provider_references_normalized(
+        FfiConverterString.lower(preferencesJson),uniffiCallStatus
+    )
+})
+}
+/**
  * The JSON of a new `STTCapability()` or `TTTCapability()`.
  */
 public func remoteProviderCapabilityDefault(capability: ProviderCapability) -> String  {
@@ -9690,6 +9702,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_entrevoix_ffi_checksum_func_preferences_normalized() != 13347) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_entrevoix_ffi_checksum_func_preferences_provider_references_normalized() != 22842) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_entrevoix_ffi_checksum_func_remote_provider_capability_default() != 59060) {
