@@ -4457,6 +4457,63 @@ public func FfiConverterTypePlatformServices_lower(_ value: PlatformServices) ->
 
 
 /**
+ * A remote profile draft with its preset fields locked, and what blocks saving it.
+ */
+public struct RemoteProviderValidation: Equatable, Hashable {
+    public var normalizedProfileJson: String
+    public var issues: [ProviderValidationIssue]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(normalizedProfileJson: String, issues: [ProviderValidationIssue]) {
+        self.normalizedProfileJson = normalizedProfileJson
+        self.issues = issues
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension RemoteProviderValidation: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeRemoteProviderValidation: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> RemoteProviderValidation {
+        return
+            try RemoteProviderValidation(
+                normalizedProfileJson: FfiConverterString.read(from: &buf), 
+                issues: FfiConverterSequenceTypeProviderValidationIssue.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: RemoteProviderValidation, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.normalizedProfileJson, into: &buf)
+        FfiConverterSequenceTypeProviderValidationIssue.write(value.issues, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRemoteProviderValidation_lift(_ buf: RustBuffer) throws -> RemoteProviderValidation {
+    return try FfiConverterTypeRemoteProviderValidation.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeRemoteProviderValidation_lower(_ value: RemoteProviderValidation) -> RustBuffer {
+    return FfiConverterTypeRemoteProviderValidation.lower(value)
+}
+
+
+/**
  * `AudioCaptureTrimResult` with paths as strings.
  */
 
@@ -6548,6 +6605,79 @@ public func FfiConverterTypeTextDeliveryResult_lower(_ value: TextDeliveryResult
 
 
 
+public enum UpdateChannel: Equatable, Hashable {
+    
+    case stable
+    case releaseCandidate
+    case development
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension UpdateChannel: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeUpdateChannel: FfiConverterRustBuffer {
+    typealias SwiftType = UpdateChannel
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UpdateChannel {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .stable
+        
+        case 2: return .releaseCandidate
+        
+        case 3: return .development
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: UpdateChannel, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .stable:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .releaseCandidate:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .development:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeUpdateChannel_lift(_ buf: RustBuffer) throws -> UpdateChannel {
+    return try FfiConverterTypeUpdateChannel.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeUpdateChannel_lower(_ value: UpdateChannel) -> RustBuffer {
+    return FfiConverterTypeUpdateChannel.lower(value)
+}
+
+
+
+
 public enum UserFacingErrorMessage: Equatable, Hashable {
     
     case recordingCouldNotStart
@@ -6775,6 +6905,30 @@ fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterString.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionData: FfiConverterRustBuffer {
+    typealias SwiftType = Data?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterData.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterData.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -7127,6 +7281,28 @@ public func codexCallbackPort() -> UInt16  {
 })
 }
 /**
+ * The secret-store id holding the Codex credentials JSON, as an uppercase UUID.
+ */
+public func codexCredentialsSecretId() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_entrevoix_ffi_fn_func_codex_credentials_secret_id(uniffiCallStatus
+    )
+})
+}
+/**
+ * The preferences with the cleanup library reset to the localized default prompt.
+ */
+public func cleanupLibraryReset(preferencesJson: String, localizedDefaultPrompt: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeEntrevoixError_lift) {
+        uniffiCallStatus in
+    uniffi_entrevoix_ffi_fn_func_cleanup_library_reset(
+        FfiConverterString.lower(preferencesJson),
+        FfiConverterString.lower(localizedDefaultPrompt),uniffiCallStatus
+    )
+})
+}
+/**
  * `CleanupPromptLibrary.validatedSaving`: the prompt as it should be saved.
  */
 public func cleanupPromptValidatedSaving(promptJson: String, promptsJson: String)throws  -> String  {
@@ -7164,12 +7340,64 @@ public func cleanupPromptsImport(exportJson: String, existingPromptsJson: String
 /**
  * `CleanupWorkflowLibrary.validatedSaving`: the workflow as it should be saved.
  */
-public func cleanupWorkflowValidatedSaving(workflowJson: String, workflowsJson: String)throws  -> String  {
+public func cleanupWorkflowValidatedSaving(workflowJson: String, workflowsJson: String, promptsJson: String)throws  -> String  {
     return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeCleanupWorkflowValidationFailure_lift) {
         uniffiCallStatus in
     uniffi_entrevoix_ffi_fn_func_cleanup_workflow_validated_saving(
         FfiConverterString.lower(workflowJson),
-        FfiConverterString.lower(workflowsJson),uniffiCallStatus
+        FfiConverterString.lower(workflowsJson),
+        FfiConverterString.lower(promptsJson),uniffiCallStatus
+    )
+})
+}
+public func codexModelDefault() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_entrevoix_ffi_fn_func_codex_model_default(uniffiCallStatus
+    )
+})
+}
+/**
+ * The Codex model identifiers, in picker order.
+ */
+public func codexModels() -> [String]  {
+    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_entrevoix_ffi_fn_func_codex_models(uniffiCallStatus
+    )
+})
+}
+/**
+ * `AppPreferences.normalizedDictationDictionary`.
+ */
+public func dictationDictionaryNormalized(terms: [String]) -> [String]  {
+    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_entrevoix_ffi_fn_func_dictation_dictionary_normalized(
+        FfiConverterSequenceString.lower(terms),uniffiCallStatus
+    )
+})
+}
+/**
+ * The preferences after adopting a synchronized cleanup library (`{prompts, workflows}`).
+ */
+public func preferencesApplyingRemoteCleanupLibrary(preferencesJson: String, libraryJson: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeEntrevoixError_lift) {
+        uniffiCallStatus in
+    uniffi_entrevoix_ffi_fn_func_preferences_applying_remote_cleanup_library(
+        FfiConverterString.lower(preferencesJson),
+        FfiConverterString.lower(libraryJson),uniffiCallStatus
+    )
+})
+}
+/**
+ * `cleanupFallbackSelection()`: the selection JSON, or `None` when there is no prompt.
+ */
+public func preferencesCleanupFallback(preferencesJson: String)throws  -> String?  {
+    return try  FfiConverterOptionString.lift(try rustCallWithError(FfiConverterTypeEntrevoixError_lift) {
+        uniffiCallStatus in
+    uniffi_entrevoix_ffi_fn_func_preferences_cleanup_fallback(
+        FfiConverterString.lower(preferencesJson),uniffiCallStatus
     )
 })
 }
@@ -7192,13 +7420,25 @@ public func preferencesEncode(preferencesJson: String)throws  -> String  {
 })
 }
 /**
- * Decodes stored preferences without migrating them.
+ * `isValidCleanupSelection(_:)`; `None` is never valid.
  */
-public func preferencesLoad(storedJson: String?) -> PreferencesLoad  {
+public func preferencesIsValidCleanupSelection(preferencesJson: String, selectionJson: String?)throws  -> Bool  {
+    return try  FfiConverterBool.lift(try rustCallWithError(FfiConverterTypeEntrevoixError_lift) {
+        uniffiCallStatus in
+    uniffi_entrevoix_ffi_fn_func_preferences_is_valid_cleanup_selection(
+        FfiConverterString.lower(preferencesJson),
+        FfiConverterOptionString.lower(selectionJson),uniffiCallStatus
+    )
+})
+}
+/**
+ * Decodes stored preferences without migrating them. Bytes that are not UTF-8 are recovered.
+ */
+public func preferencesLoad(stored: Data?) -> PreferencesLoad  {
     return try!  FfiConverterTypePreferencesLoad_lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_entrevoix_ffi_fn_func_preferences_load(
-        FfiConverterOptionString.lower(storedJson),uniffiCallStatus
+        FfiConverterOptionData.lower(stored),uniffiCallStatus
     )
 })
 }
@@ -7212,6 +7452,29 @@ public func preferencesMigrate(preferencesJson: String, localizedDefaultPrompt: 
     uniffi_entrevoix_ffi_fn_func_preferences_migrate(
         FfiConverterString.lower(preferencesJson),
         FfiConverterString.lower(localizedDefaultPrompt),uniffiCallStatus
+    )
+})
+}
+/**
+ * Applies the catalogue and cleanup-selection normalization (`normalizeProviderReferences`
+ * then `normalizeCleanupSelection`).
+ */
+public func preferencesNormalized(preferencesJson: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeEntrevoixError_lift) {
+        uniffiCallStatus in
+    uniffi_entrevoix_ffi_fn_func_preferences_normalized(
+        FfiConverterString.lower(preferencesJson),uniffiCallStatus
+    )
+})
+}
+/**
+ * The JSON of a new `STTCapability()` or `TTTCapability()`.
+ */
+public func remoteProviderCapabilityDefault(capability: ProviderCapability) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_entrevoix_ffi_fn_func_remote_provider_capability_default(
+        FfiConverterTypeProviderCapability_lower(capability),uniffiCallStatus
     )
 })
 }
@@ -7243,13 +7506,39 @@ public func remoteProviderProfileNew(kind: RemoteProviderKind) -> String  {
     )
 })
 }
-public func remoteProviderValidationIssues(profileJson: String, apiKey: String, existingNames: [String])throws  -> [ProviderValidationIssue]  {
-    return try  FfiConverterSequenceTypeProviderValidationIssue.lift(try rustCallWithError(FfiConverterTypeEntrevoixError_lift) {
+/**
+ * Normalizes the preset fields first, then validates (Swift `validationIssues`).
+ */
+public func remoteProviderValidated(profileJson: String, apiKey: String, existingNames: [String])throws  -> RemoteProviderValidation  {
+    return try  FfiConverterTypeRemoteProviderValidation_lift(try rustCallWithError(FfiConverterTypeEntrevoixError_lift) {
         uniffiCallStatus in
-    uniffi_entrevoix_ffi_fn_func_remote_provider_validation_issues(
+    uniffi_entrevoix_ffi_fn_func_remote_provider_validated(
         FfiConverterString.lower(profileJson),
         FfiConverterString.lower(apiKey),
         FfiConverterSequenceString.lower(existingNames),uniffiCallStatus
+    )
+})
+}
+/**
+ * Whether switching from `current` to `channel` takes a riskier channel.
+ */
+public func updateChannelRequiresConfirmation(channel: UpdateChannel, current: UpdateChannel) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_entrevoix_ffi_fn_func_update_channel_requires_confirmation(
+        FfiConverterTypeUpdateChannel_lower(channel),
+        FfiConverterTypeUpdateChannel_lower(current),uniffiCallStatus
+    )
+})
+}
+/**
+ * The Sparkle appcast channel; stable has none.
+ */
+public func updateChannelSparkleName(channel: UpdateChannel) -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_entrevoix_ffi_fn_func_update_channel_sparkle_name(
+        FfiConverterTypeUpdateChannel_lower(channel),uniffiCallStatus
     )
 })
 }
@@ -7284,6 +7573,12 @@ private let initializationResult: InitializationResult = {
     if (uniffi_entrevoix_ffi_checksum_func_codex_callback_port() != 17226) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_entrevoix_ffi_checksum_func_codex_credentials_secret_id() != 56563) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_entrevoix_ffi_checksum_func_cleanup_library_reset() != 10914) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_entrevoix_ffi_checksum_func_cleanup_prompt_validated_saving() != 37562) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -7293,7 +7588,22 @@ private let initializationResult: InitializationResult = {
     if (uniffi_entrevoix_ffi_checksum_func_cleanup_prompts_import() != 11459) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_entrevoix_ffi_checksum_func_cleanup_workflow_validated_saving() != 14125) {
+    if (uniffi_entrevoix_ffi_checksum_func_cleanup_workflow_validated_saving() != 50903) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_entrevoix_ffi_checksum_func_codex_model_default() != 55702) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_entrevoix_ffi_checksum_func_codex_models() != 56376) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_entrevoix_ffi_checksum_func_dictation_dictionary_normalized() != 40842) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_entrevoix_ffi_checksum_func_preferences_applying_remote_cleanup_library() != 45000) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_entrevoix_ffi_checksum_func_preferences_cleanup_fallback() != 7645) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_entrevoix_ffi_checksum_func_preferences_default() != 12887) {
@@ -7302,10 +7612,19 @@ private let initializationResult: InitializationResult = {
     if (uniffi_entrevoix_ffi_checksum_func_preferences_encode() != 41033) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_entrevoix_ffi_checksum_func_preferences_load() != 104) {
+    if (uniffi_entrevoix_ffi_checksum_func_preferences_is_valid_cleanup_selection() != 9156) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_entrevoix_ffi_checksum_func_preferences_load() != 35845) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_entrevoix_ffi_checksum_func_preferences_migrate() != 53349) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_entrevoix_ffi_checksum_func_preferences_normalized() != 13347) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_entrevoix_ffi_checksum_func_remote_provider_capability_default() != 59060) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_entrevoix_ffi_checksum_func_remote_provider_discover_models() != 38301) {
@@ -7314,7 +7633,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_entrevoix_ffi_checksum_func_remote_provider_profile_new() != 34573) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_entrevoix_ffi_checksum_func_remote_provider_validation_issues() != 33688) {
+    if (uniffi_entrevoix_ffi_checksum_func_remote_provider_validated() != 20932) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_entrevoix_ffi_checksum_func_update_channel_requires_confirmation() != 13607) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_entrevoix_ffi_checksum_func_update_channel_sparkle_name() != 61020) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_entrevoix_ffi_checksum_method_codexaccount_connect() != 39380) {

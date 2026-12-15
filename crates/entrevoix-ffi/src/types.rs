@@ -8,7 +8,8 @@ use entrevoix_core::domain::{
     self as d, AudioInputStartResult, AudioUploadFormat, CleanupPromptImportError,
     CleanupPromptValidationError, CleanupWorkflowValidationError, OutputMode, PortError,
     ProviderCapability, ProviderUnavailabilityReason, ProviderUnavailableError,
-    ProviderValidationIssue, RemoteProviderKind, TextDeliveryResult, UserFacingErrorMessage,
+    ProviderValidationIssue, RemoteProviderKind, TextDeliveryResult, UpdateChannel,
+    UserFacingErrorMessage,
 };
 use entrevoix_core::ports::AudioCaptureTrimResult as CoreTrimResult;
 
@@ -49,6 +50,13 @@ pub enum RemoteProviderKind {
     OpenAI,
     OpenAICompatible,
     Anthropic,
+}
+
+#[uniffi::remote(Enum)]
+pub enum UpdateChannel {
+    Stable,
+    ReleaseCandidate,
+    Development,
 }
 
 #[uniffi::remote(Enum)]

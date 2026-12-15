@@ -99,6 +99,35 @@ mod remote_provider_validation {
         );
     }
 
+    /// Expectations probed with Swift `caseInsensitiveCompare` (Foundation, macOS 27).
+    #[test]
+    fn duplicate_names_fold_case_like_swift_for_turkish_and_german() {
+        let cases = [
+            ("İstanbul", "istanbul", false),
+            ("ISTANBUL", "ıstanbul", false),
+            ("ıstanbul", "istanbul", false),
+            ("İ", "i\u{307}", true),
+            ("STRASSE", "straße", true),
+            ("Straße", "STRAẞE", true),
+            ("ß", "ss", true),
+            ("Café", "Cafe\u{301}", true),
+            ("ﬁ", "FI", true),
+            ("Σ", "ς", true),
+            ("K", "\u{212A}", true),
+        ];
+        for (name, existing, duplicate) in cases {
+            let mut profile = RemoteProviderProfile::openai();
+            profile.name = name.to_owned();
+            assert_eq!(
+                profile
+                    .validation_issues("key", &names(&[existing]))
+                    .contains(&ProviderValidationIssue::DuplicateName),
+                duplicate,
+                "{name} vs {existing}"
+            );
+        }
+    }
+
     #[test]
     fn reports_every_issue_in_swift_order() {
         let mut profile = RemoteProviderProfile::compatible();

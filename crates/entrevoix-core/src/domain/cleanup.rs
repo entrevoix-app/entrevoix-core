@@ -370,7 +370,16 @@ impl CleanupWorkflowLibrary {
     pub fn validated_saving(
         workflow: &CleanupWorkflow,
         workflows: &[CleanupWorkflow],
+        prompts: &[CleanupPrompt],
     ) -> Result<CleanupWorkflow, CleanupWorkflowValidationError> {
+        // Swift `PromptLibraryStore.saveWorkflow` checks references before anything else.
+        if !workflow
+            .prompt_ids
+            .iter()
+            .all(|id| prompts.iter().any(|prompt| prompt.id == *id))
+        {
+            return Err(CleanupWorkflowValidationError::MissingPrompt);
+        }
         let name = workflow.name.trim();
         if name.is_empty() {
             return Err(CleanupWorkflowValidationError::EmptyName);
