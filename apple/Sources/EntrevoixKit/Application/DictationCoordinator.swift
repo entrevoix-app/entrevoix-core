@@ -1,4 +1,4 @@
-public import EntrevoixFFI
+import EntrevoixFFI
 import Foundation
 
 /// The dictation session, run by the Rust core. Each session reads its request, audio input

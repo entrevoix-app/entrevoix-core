@@ -1,4 +1,4 @@
-public import EntrevoixFFI
+import EntrevoixFFI
 import Foundation
 
 public enum ConnectionTestFailure: Equatable, Sendable {
