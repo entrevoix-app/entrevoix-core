@@ -265,6 +265,19 @@ final class PersistenceAndLoggingTests: XCTestCase {
         XCTAssertEqual(unchanged, preferences)
     }
 
+    func testFailedCoreTransformKeepsTheValueAndReportsIt() {
+        let preferences = AppPreferences(schemaVersion: 4)
+        var failures = 0
+        let thrown = FFIJSON.transform(preferences, { _ in throw StubError.failure }, onFailure: { failures += 1 })
+        let undecodable = FFIJSON.transform(preferences, { _ in "not json" }, onFailure: { failures += 1 })
+        XCTAssertEqual(thrown, preferences)
+        XCTAssertEqual(undecodable, preferences)
+        XCTAssertEqual(failures, 2)
+
+        _ = PreferencesMigrator.migrate(preferences, localizedDefaultPrompt: "Localized", onFailure: { failures += 1 })
+        XCTAssertEqual(failures, 2)
+    }
+
     func testSafeLogMessages() {
         struct SensitiveError: LocalizedError {
             var errorDescription: String? { "secret transcript" }

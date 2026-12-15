@@ -18,7 +18,15 @@ enum FFIJSON {
 
     /// Applies a core rule to `value`. Swift-encoded values always decode in Rust; should that
     /// contract break, the value is kept unchanged rather than lost.
-    static func transform<T: Codable>(_ value: T, _ rule: (String) throws -> String) -> T {
-        (try? rule(encode(value))).flatMap { decode($0) } ?? value
+    static func transform<T: Codable>(
+        _ value: T,
+        _ rule: (String) throws -> String,
+        onFailure: () -> Void = {}
+    ) -> T {
+        guard let result = (try? rule(encode(value))).flatMap({ decode($0, as: T.self) }) else {
+            onFailure()
+            return value
+        }
+        return result
     }
 }
