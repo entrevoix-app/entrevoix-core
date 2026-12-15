@@ -2,12 +2,20 @@
 # Fails when a Swift test has no Rust mirror tagged `// Swift: <File>.swift:<line> <name>`
 # (or the older `// Swift: <File>.swift::<name>`) under crates/. When differing scanned files
 # share a basename and test name, <File> must be the path relative to the app checkout.
-# Usage: scripts/check-swift-parity.sh [path-to-entrevoix-macos checkout]
+# Usage: scripts/check-swift-parity.sh [path-to-a-pre-migration entrevoix-macos tree]
+# Without a path, the Swift tests come from entrevoix-macos at $ENTREVOIX_MACOS_REF (default
+# 1528354, the last commit before phase 2 removed them), read from the sibling git checkout.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 main=$(cd "$root" && cd "$(git rev-parse --git-common-dir)/.." && pwd)
-app=${1:-${ENTREVOIX_MACOS_DIR:-$main/../entrevoix-macos-rust}}
+app=${1:-${ENTREVOIX_MACOS_DIR:-}}
+if [ -z "$app" ]; then
+  app=$(mktemp -d)
+  trap 'rm -rf "$app"' EXIT
+  git -C "$main/../entrevoix-macos" archive "${ENTREVOIX_MACOS_REF:-1528354}" Tests Vendor/entrevoix-shared/Tests \
+    | tar -x -C "$app"
+fi
 allow="$root/scripts/swift-parity-allowlist.txt"
 [ -d "$app/Tests/EntrevoixCoreTests" ] || { echo "app checkout not found: $app" >&2; exit 2; }
 app=$(cd "$app" && pwd)
