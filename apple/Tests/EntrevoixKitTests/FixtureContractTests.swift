@@ -16,7 +16,7 @@ final class FixtureContractTests: XCTestCase {
 
     /// Fixtures checked elsewhere, with the reason.
     private static let elsewhere: [(prefix: String, reason: String)] = [
-        ("legacy_", "load and migration path: PreferencesFixtureTests"),
+        ("legacy_schema", "load and migration path: PreferencesFixtureTests"),
         ("store_", "store load decisions (recovered, incompatible): crates/entrevoix-core/tests/fixtures.rs"),
         ("cloud_sync_journal", "no facade type: the journal is the Rust CloudSyncJournal over FFI"),
     ]
@@ -39,7 +39,8 @@ final class FixtureContractTests: XCTestCase {
         let names = try FileManager.default.contentsOfDirectory(atPath: Self.fixtures.path)
             .filter { $0.hasSuffix(".json") }
         let covered = ["preferences_", "upload_format_", "provider_catalog_entries", "provider_configurations",
-                       "cleanup_", "keychain_secrets", "codex_credentials", "dictionary_term"]
+                       "cleanup_", "keychain_secrets", "codex_credentials", "dictionary_term",
+                       "legacy_stt_capability"]
         let unmapped = names.filter { name in
             !(covered + Self.elsewhere.map(\.prefix)).contains { name.hasPrefix($0) }
         }
@@ -79,6 +80,11 @@ final class FixtureContractTests: XCTestCase {
         try assertRoundTrip(CleanupLibrary.self, "cleanup_library.json")
         try assertRoundTrip(CleanupPromptExport.self, "cleanup_prompt_export.json")
         try assertRoundTrip(String.self, "dictionary_term.json")
+    }
+
+    func testLegacySTTCapabilityDefaultsToWAV() throws {
+        let decoded = try JSONDecoder().decode(STTCapability.self, from: data("legacy_stt_capability.json"))
+        XCTAssertEqual(try value(JSONEncoder().encode(decoded)), try value(data("legacy_stt_capability.decoded.json")))
     }
 
     func testUnsupportedPromptExportsAreRejected() throws {
