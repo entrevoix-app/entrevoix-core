@@ -146,7 +146,8 @@ func dictationDependencies(
     delivery: any TextDelivering = DeliverySpy(),
     permission: any MicrophonePermissionRequesting = PermissionSpy(),
     logs: any LogWriting = TestLogStore(),
-    preferences: PreferencesSnapshot = PreferencesSnapshot(applePreferences())
+    preferences: PreferencesSnapshot = PreferencesSnapshot(applePreferences()),
+    secrets: MemorySecretStore = MemorySecretStore()
 ) -> DictationDependencies {
     DictationDependencies(
         audioRecorder: recorder,
@@ -155,7 +156,7 @@ func dictationDependencies(
         textDelivery: delivery,
         logger: logs,
         preferences: preferences,
-        secrets: MemorySecretStore(),
+        secrets: secrets,
         localSpeech: transcriber,
         localCleanup: cleaner
     )
