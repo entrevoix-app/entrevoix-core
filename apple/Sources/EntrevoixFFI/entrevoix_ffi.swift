@@ -9203,8 +9203,9 @@ private func uniffiTraitInterfaceCallAsync<T>(
     handleError: @escaping (Int8, RustBuffer) -> (),
     droppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
 ) {
-    nonisolated(unsafe) let makeCall = makeCall, handleSuccess = handleSuccess, handleError = handleError
+    let makeCallBox = UniffiUncheckedSendable(value: makeCall), handleSuccessBox = UniffiUncheckedSendable(value: handleSuccess), handleErrorBox = UniffiUncheckedSendable(value: handleError)
     let task = Task {
+        let makeCall = makeCallBox.value, handleSuccess = handleSuccessBox.value, handleError = handleErrorBox.value
         // Note: it's important we call either `handleSuccess` or `handleError` exactly once.  Each
         // call consumes an Arc reference, which means there should be no possibility of a double
         // call.  The following code is structured so that will will never call both `handleSuccess`
@@ -9236,9 +9237,9 @@ private func uniffiTraitInterfaceCallAsyncWithError<T, E>(
     lowerError: @escaping (E) -> RustBuffer,
     droppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
 ) {
-    nonisolated(unsafe) let makeCall = makeCall, handleSuccess = handleSuccess, handleError = handleError
-    nonisolated(unsafe) let lowerError = lowerError
+    let makeCallBox = UniffiUncheckedSendable(value: makeCall), handleSuccessBox = UniffiUncheckedSendable(value: handleSuccess), handleErrorBox = UniffiUncheckedSendable(value: handleError), lowerErrorBox = UniffiUncheckedSendable(value: lowerError)
     let task = Task {
+        let makeCall = makeCallBox.value, handleSuccess = handleSuccessBox.value, handleError = handleErrorBox.value, lowerError = lowerErrorBox.value
         // See the note in uniffiTraitInterfaceCallAsync for details on `handleSuccess` and
         // `handleError`.
         var callResult: T
@@ -9954,3 +9955,7 @@ public func uniffiEnsureEntrevoixFfiInitialized() {
 }
 
 // swiftlint:enable all
+// Added by scripts/patch-swift-bindings.pl.
+fileprivate struct UniffiUncheckedSendable<Value>: @unchecked Sendable {
+    let value: Value
+}
