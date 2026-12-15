@@ -1701,11 +1701,20 @@ public func FfiConverterTypeClock_lower(_ value: Clock) -> UInt64 {
 public protocol CodexAccountProtocol: AnyObject, Sendable {
     
     /**
-     * Runs the browser login and stores the credentials. Dropping the future cancels the
-     * login, which drops the pending `authorize` call.
+     * Cancels the running `connect`, if any.
+     */
+    func cancelConnect() 
+    
+    /**
+     * Runs the browser login and stores the credentials, cancelling any earlier login.
+     * Dropping the future or `cancel_connect` cancels it with `Cancelled`, which drops the
+     * pending `authorize` call. A login that a disconnect overtook saves nothing.
      */
     func connect() async throws 
     
+    /**
+     * Cancels a running `connect` first, then deletes the credentials.
+     */
     func disconnect() async throws 
     
     func isConnected() async throws  -> Bool
@@ -1781,8 +1790,20 @@ public convenience init(store: SecretStore, browser: CodexAuthorizationBrowser) 
 
     
     /**
-     * Runs the browser login and stores the credentials. Dropping the future cancels the
-     * login, which drops the pending `authorize` call.
+     * Cancels the running `connect`, if any.
+     */
+open func cancelConnect()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_entrevoix_ffi_fn_method_codexaccount_cancel_connect(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * Runs the browser login and stores the credentials, cancelling any earlier login.
+     * Dropping the future or `cancel_connect` cancels it with `Cancelled`, which drops the
+     * pending `authorize` call. A login that a disconnect overtook saves nothing.
      */
 open func connect()async throws   {
     return
@@ -1800,6 +1821,9 @@ open func connect()async throws   {
         )
 }
     
+    /**
+     * Cancels a running `connect` first, then deletes the credentials.
+     */
 open func disconnect()async throws   {
     return
         try  await uniffiRustCallAsync(
@@ -9072,10 +9096,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_entrevoix_ffi_checksum_func_update_channel_sparkle_name() != 61020) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_entrevoix_ffi_checksum_method_codexaccount_connect() != 39380) {
+    if (uniffi_entrevoix_ffi_checksum_method_codexaccount_cancel_connect() != 16079) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_entrevoix_ffi_checksum_method_codexaccount_disconnect() != 7419) {
+    if (uniffi_entrevoix_ffi_checksum_method_codexaccount_connect() != 63353) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_entrevoix_ffi_checksum_method_codexaccount_disconnect() != 24179) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_entrevoix_ffi_checksum_method_codexaccount_is_connected() != 11248) {
