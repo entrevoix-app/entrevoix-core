@@ -73,8 +73,11 @@ jobs:
           swift build -Xswiftc -warnings-as-errors
           swift test -Xswiftc -warnings-as-errors
 
-      # Before pinning: releaseURL is still empty, so the path dependency uses the local binary.
+      # ENTREVOIX_CORE_LOCAL makes the path dependency use the binary just built, not the
+      # previous release that Package.swift still pins.
       - name: Consumer smoke check (local checkout)
+        env:
+          ENTREVOIX_CORE_LOCAL: "1"
         run: |
           scripts/smoke-consumer.sh ".package(path: \"$GITHUB_WORKSPACE\")" \
             "$(basename "$GITHUB_WORKSPACE" | tr '[:upper:]' '[:lower:]')"
