@@ -1,4 +1,5 @@
 import Foundation
+internal import EntrevoixFFI
 
 public enum UpdateChannel: String, CaseIterable, Codable, Equatable, Hashable, Sendable, Identifiable {
     case stable
@@ -10,11 +11,7 @@ public enum UpdateChannel: String, CaseIterable, Codable, Equatable, Hashable, S
     /// The channel name used in Sparkle appcast items. The stable channel is
     /// represented by the absence of a channel element.
     public var sparkleChannelName: String? {
-        switch self {
-        case .stable: nil
-        case .releaseCandidate: "rc"
-        case .development: "dev"
-        }
+        updateChannelSparkleName(channel: core)
     }
 
     /// Higher values represent less conservative update choices.
@@ -27,6 +24,14 @@ public enum UpdateChannel: String, CaseIterable, Codable, Equatable, Hashable, S
     }
 
     public func requiresConfirmation(beforeChangingFrom current: Self) -> Bool {
-        riskLevel > current.riskLevel
+        updateChannelRequiresConfirmation(channel: core, current: current.core)
+    }
+
+    private var core: EntrevoixFFI.UpdateChannel {
+        switch self {
+        case .stable: .stable
+        case .releaseCandidate: .releaseCandidate
+        case .development: .development
+        }
     }
 }

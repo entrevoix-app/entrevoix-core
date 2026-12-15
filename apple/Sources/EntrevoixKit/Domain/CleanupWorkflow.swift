@@ -1,4 +1,5 @@
 import Foundation
+internal import EntrevoixFFI
 
 /// A reusable, ordered transformation made of references to saved cleanup prompts.
 public struct CleanupWorkflow: Codable, Equatable, Identifiable, Sendable {
@@ -23,26 +24,28 @@ public enum CleanupWorkflowValidationError: Error, Equatable, Sendable {
 }
 
 public enum CleanupWorkflowLibrary {
+    /// `prompts` is the prompt library every step must reference.
     public static func validatedSaving(
         _ workflow: CleanupWorkflow,
-        into workflows: [CleanupWorkflow]
+        into workflows: [CleanupWorkflow],
+        prompts: [CleanupPrompt]
     ) -> Result<CleanupWorkflow, CleanupWorkflowValidationError> {
-        let name = workflow.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return .failure(.emptyName) }
-        guard !workflow.promptIDs.isEmpty else { return .failure(.emptyWorkflow) }
-        let normalizedName = normalized(name)
-        guard !workflows.contains(where: { $0.id != workflow.id && normalized($0.name) == normalizedName }) else {
-            return .failure(.duplicateName)
+        do {
+            let json = try cleanupWorkflowValidatedSaving(
+                workflowJson: FFIJSON.encode(workflow),
+                workflowsJson: FFIJSON.encode(workflows),
+                promptsJson: FFIJSON.encode(prompts)
+            )
+            return FFIJSON.decode(json).map(Result.success) ?? .failure(.emptyName)
+        } catch {
+            switch error as? EntrevoixFFI.CleanupWorkflowValidationFailure {
+            case .DuplicateName: return .failure(.duplicateName)
+            case .EmptyWorkflow: return .failure(.emptyWorkflow)
+            case .MissingPrompt: return .failure(.missingPrompt)
+            // Swift-encoded values always decode; an unreadable workflow is refused as unnamed.
+            case .EmptyName, .InvalidJson, nil: return .failure(.emptyName)
+            }
         }
-        var value = workflow
-        value.name = name
-        return .success(value)
-    }
-
-    private static func normalized(_ value: String) -> String {
-        value.trimmingCharacters(in: .whitespacesAndNewlines)
-            .filter { !$0.isWhitespace }
-            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
     }
 }
 

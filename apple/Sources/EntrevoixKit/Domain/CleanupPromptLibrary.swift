@@ -1,4 +1,5 @@
 import Foundation
+internal import EntrevoixFFI
 
 public enum CleanupPromptValidationError: Error, Equatable, Sendable {
     case emptyName
@@ -22,58 +23,30 @@ public enum CleanupPromptLibrary {
         _ prompt: CleanupPrompt,
         into prompts: [CleanupPrompt]
     ) -> Result<CleanupPrompt, CleanupPromptValidationError> {
-        let name = prompt.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return .failure(.emptyName) }
-        guard !prompt.instructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return .failure(.emptyInstructions)
+        do {
+            let json = try cleanupPromptValidatedSaving(promptJson: FFIJSON.encode(prompt), promptsJson: FFIJSON.encode(prompts))
+            return FFIJSON.decode(json).map(Result.success) ?? .failure(.emptyName)
+        } catch {
+            switch error as? EntrevoixFFI.CleanupPromptValidationFailure {
+            case .DuplicateName: return .failure(.duplicateName)
+            case .EmptyInstructions: return .failure(.emptyInstructions)
+            case .InvalidIcon: return .failure(.invalidIcon)
+            // Swift-encoded values always decode; an unreadable prompt is refused as unnamed.
+            case .EmptyName, .InvalidJson, nil: return .failure(.emptyName)
+            }
         }
-        guard CleanupPrompt.allowedSystemImageNames.contains(prompt.systemImageName) else {
-            return .failure(.invalidIcon)
-        }
-        let normalizedName = normalized(name)
-        guard !prompts.contains(where: { $0.id != prompt.id && normalized($0.name) == normalizedName }) else {
-            return .failure(.duplicateName)
-        }
-        var value = prompt
-        value.name = name
-        return .success(value)
     }
 
     public static func importing(
         _ importedPrompts: [CleanupPrompt],
         into existingPrompts: [CleanupPrompt]
     ) -> CleanupPromptImportResult {
-        var acceptedPrompts = existingPrompts
-        var imported: [CleanupPrompt] = []
-        var skippedCount = 0
-
-        for sourcePrompt in importedPrompts {
-            let candidate: CleanupPrompt
-            if acceptedPrompts.contains(where: { $0.id == sourcePrompt.id }) {
-                candidate = CleanupPrompt(
-                    name: sourcePrompt.name,
-                    systemImageName: sourcePrompt.systemImageName,
-                    instructions: sourcePrompt.instructions
-                )
-            } else {
-                candidate = sourcePrompt
-            }
-
-            switch validatedSaving(candidate, into: acceptedPrompts) {
-            case .success(let prompt):
-                acceptedPrompts.append(prompt)
-                imported.append(prompt)
-            case .failure:
-                skippedCount += 1
-            }
+        guard let result = try? cleanupPromptsImport(
+            exportJson: FFIJSON.encode(CleanupPromptExport(prompts: importedPrompts)),
+            existingPromptsJson: FFIJSON.encode(existingPrompts)
+        ), let imported: [CleanupPrompt] = FFIJSON.decode(result.importedPromptsJson) else {
+            return CleanupPromptImportResult(importedPrompts: [], skippedCount: importedPrompts.count)
         }
-
-        return CleanupPromptImportResult(importedPrompts: imported, skippedCount: skippedCount)
-    }
-
-    private static func normalized(_ value: String) -> String {
-        value.trimmingCharacters(in: .whitespacesAndNewlines)
-            .filter { !$0.isWhitespace }
-            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+        return CleanupPromptImportResult(importedPrompts: imported, skippedCount: Int(result.skippedCount))
     }
 }

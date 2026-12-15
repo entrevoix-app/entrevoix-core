@@ -1,4 +1,5 @@
 import Foundation
+internal import EntrevoixFFI
 
 public enum CleanupPromptImportError: Error, Equatable, Sendable {
     case unreadableFile
@@ -22,10 +23,9 @@ public struct CleanupPromptExport: Codable, Equatable, Sendable {
         self.prompts = prompts
     }
 
+    /// The export file bytes, pretty-printed with sorted keys.
     public func encodedJSON() throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        return try encoder.encode(self)
+        Data(try cleanupPromptsExport(promptsJson: FFIJSON.encode(prompts)).utf8)
     }
 
     public static func decodedJSON(_ data: Data) throws(CleanupPromptImportError) -> Self {

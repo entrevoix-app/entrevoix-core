@@ -5,10 +5,11 @@ import Testing
 @Suite("Cleanup workflows")
 struct CleanupWorkflowTests {
     @Test func validatesNameAndKeepsRepeatedPromptReferences() {
-        let promptID = UUID()
+        let prompt = CleanupPrompt(name: "Clean", systemImageName: "sparkles", instructions: "Clean it")
+        let promptID = prompt.id
         let valid = CleanupWorkflow(name: " Publish ", promptIDs: [promptID, promptID])
 
-        let result = CleanupWorkflowLibrary.validatedSaving(valid, into: [])
+        let result = CleanupWorkflowLibrary.validatedSaving(valid, into: [], prompts: [prompt])
 
         guard case .success(let saved) = result else {
             Issue.record("Expected a valid workflow")
@@ -18,12 +19,19 @@ struct CleanupWorkflowTests {
         #expect(saved.promptIDs == [promptID, promptID])
         #expect(CleanupWorkflowLibrary.validatedSaving(
             CleanupWorkflow(name: "publish", promptIDs: [promptID]),
-            into: [saved]
+            into: [saved],
+            prompts: [prompt]
         ) == .failure(.duplicateName))
         #expect(CleanupWorkflowLibrary.validatedSaving(
             CleanupWorkflow(name: "Empty", promptIDs: []),
-            into: []
+            into: [],
+            prompts: [prompt]
         ) == .failure(.emptyWorkflow))
+        #expect(CleanupWorkflowLibrary.validatedSaving(
+            CleanupWorkflow(name: "Dangling", promptIDs: [UUID()]),
+            into: [],
+            prompts: [prompt]
+        ) == .failure(.missingPrompt))
     }
 
     @Test func preferencesRoundTripWorkflowAndExclusiveSelection() throws {
