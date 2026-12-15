@@ -25,12 +25,9 @@ rm -rf "$out/swift" "$out/kotlin"
 "$bindgen" generate --library "$library" --language swift --out-dir "$out/swift"
 "$bindgen" generate --library "$library" --language kotlin --no-format --out-dir "$out/kotlin"
 
-# shortcut: uniffi 0.32.2's async callback helpers fail Swift 6 region isolation
-# (closures passed to `Task` are not Sendable). 0.33 fixes it upstream; drop this patch
-# when uniffi-bindgen-cs supports 0.33 and the workspace upgrades.
 swift=$out/swift/entrevoix_ffi.swift
-perl -0pi -e 's/(    lowerError: \@escaping \(E\) -> RustBuffer,\n.*\n\) \{\n)/$1    nonisolated(unsafe) let lowerError = lowerError\n/; s/(\) \{\n)(    (?:nonisolated\(unsafe\) let lowerError = lowerError\n    )?let task = Task \{\n)/$1    nonisolated(unsafe) let makeCall = makeCall, handleSuccess = handleSuccess, handleError = handleError\n$2/g' "$swift"
-[ "$(grep -c 'nonisolated(unsafe) let makeCall' "$swift")" -eq 2 ] || {
+perl -0pi "$root/scripts/patch-swift-bindings.pl" "$swift"
+[ "$(grep -c 'let makeCall = makeCallBox.value' "$swift")" -eq 2 ] || {
 	echo "generate-bindings: the Swift async-callback patch did not apply twice" >&2
 	exit 1
 }
