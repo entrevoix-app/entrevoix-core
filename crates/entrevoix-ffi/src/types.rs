@@ -531,5 +531,15 @@ impl From<CoreTrimResult> for AudioCaptureTrimResult {
     }
 }
 
+impl From<AudioCaptureTrimResult> for CoreTrimResult {
+    fn from(result: AudioCaptureTrimResult) -> Self {
+        match result {
+            AudioCaptureTrimResult::Unchanged { path } => Self::Unchanged(path.into()),
+            AudioCaptureTrimResult::Trimmed { path } => Self::Trimmed(path.into()),
+            AudioCaptureTrimResult::NoSpeechDetected => Self::NoSpeechDetected,
+        }
+    }
+}
+
 // Swift: LocalizationTests.swift::testCatalogContainsEnglishAndFrenchRepresentativeEntries
 // Not ported: the string catalog stays native.

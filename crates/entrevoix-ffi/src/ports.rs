@@ -5,17 +5,17 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::task::{Context, Wake, Waker};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use entrevoix_core::application::{
-    BoxTask, CleanupRequest, CleanupTarget, CoordinatorRuntime, Sleeping, SystemClock,
+    self as app, BoxTask, CleanupRequest, CleanupTarget, CoordinatorRuntime, Sleeping, SystemClock,
     TaskSpawning, TranscriptionRequest, TranscriptionTarget,
 };
 use entrevoix_core::domain::{
-    AudioInputSelection, AudioInputStartResult, AudioUploadFormat, CleanupApiFormat, OutputMode,
-    PortError, ProviderCapability, ProviderConfiguration, ProviderUnavailabilityReason,
-    ProviderUnavailableError, TextDeliveryResult,
+    AudioInputSelection, AudioInputStartResult, AudioUploadFormat, CleanupApiFormat,
+    CleanupTransformationPolicy, OutputMode, PortError, ProviderCapability, ProviderConfiguration,
+    ProviderUnavailabilityReason, ProviderUnavailableError, TextDeliveryResult,
 };
 use entrevoix_core::ports as core;
 use entrevoix_net::{
@@ -24,7 +24,7 @@ use entrevoix_net::{
 };
 use uuid::Uuid;
 
-use crate::types::{AudioInput, EntrevoixError};
+use crate::types::{AudioCaptureTrimResult, AudioInput, EntrevoixError};
 
 /// Records 16-bit mono WAV captures (`AudioRecording`).
 #[uniffi::export(with_foreign)]
@@ -80,6 +80,55 @@ pub trait SecretStore: Send + Sync {
 #[uniffi::export(with_foreign)]
 pub trait PreferencesSource: Send + Sync {
     fn preferences_json(&self) -> String;
+}
+
+/// On-device speech recognition (Apple Speech). Errors should be `ProviderUnavailable`.
+#[uniffi::export(with_foreign)]
+#[async_trait]
+pub trait LocalSpeechProvider: Send + Sync {
+    async fn preflight(&self, locale_identifier: Option<String>) -> Result<(), EntrevoixError>;
+    async fn transcribe(
+        &self,
+        audio_path: String,
+        locale_identifier: Option<String>,
+        dictionary_terms: Vec<String>,
+    ) -> Result<String, EntrevoixError>;
+}
+
+/// An on-device language model (Foundation Models). Rust builds the instructions and input
+/// with `CleanupTransformationPolicy` and checks the response.
+#[uniffi::export(with_foreign)]
+#[async_trait]
+pub trait LocalCleanupProvider: Send + Sync {
+    async fn preflight(&self, locale_identifier: Option<String>) -> Result<(), EntrevoixError>;
+    /// Answers `input` greedily in a session started with `instructions`.
+    async fn respond(&self, instructions: String, input: String) -> Result<String, EntrevoixError>;
+}
+
+/// A native capture trimmer (Apple Speech); without one the energy trimmer runs.
+#[uniffi::export(with_foreign)]
+#[async_trait]
+pub trait AudioCaptureTrimmer: Send + Sync {
+    async fn process_capture(
+        &self,
+        audio_path: String,
+        language: Option<String>,
+        remove_edge_silence: bool,
+        reduce_internal_pauses: bool,
+    ) -> AudioCaptureTrimResult;
+}
+
+/// A monotonic clock in milliseconds, for the recording minimum and the shortcut debounce.
+#[uniffi::export(with_foreign)]
+pub trait Clock: Send + Sync {
+    fn now_millis(&self) -> u64;
+}
+
+/// Sleeps for the recording watchdog. Dropping the future cancels the sleep.
+#[uniffi::export(with_foreign)]
+#[async_trait]
+pub trait Sleeper: Send + Sync {
+    async fn sleep(&self, millis: u64);
 }
 
 fn path_string(path: &Path) -> String {
@@ -150,6 +199,29 @@ impl core::AudioUploadEncoding for Encoder {
         format: AudioUploadFormat,
     ) -> Result<Vec<u8>, PortError> {
         Ok(self.0.encode(path_string(wav_path), format).await?)
+    }
+}
+
+pub(crate) struct Trimmer(pub Arc<dyn AudioCaptureTrimmer>);
+
+#[async_trait]
+impl core::AudioCaptureTrimming for Trimmer {
+    async fn process_capture(
+        &self,
+        audio_path: &Path,
+        language: Option<&str>,
+        remove_edge_silence: bool,
+        reduce_internal_pauses: bool,
+    ) -> core::AudioCaptureTrimResult {
+        self.0
+            .process_capture(
+                path_string(audio_path),
+                language.map(str::to_owned),
+                remove_edge_silence,
+                reduce_internal_pauses,
+            )
+            .await
+            .into()
     }
 }
 
@@ -281,32 +353,134 @@ impl Sleeping for TokioSleeper {
     }
 }
 
-pub(crate) fn coordinator_runtime(executor: Arc<dyn UiExecutor>) -> CoordinatorRuntime {
-    CoordinatorRuntime {
-        spawner: Arc::new(UiSpawner(executor)),
-        clock: Arc::new(SystemClock),
-        sleeper: Arc::new(TokioSleeper),
+/// Maps the foreign milliseconds onto `Instant`s anchored at construction.
+struct ForeignClock {
+    clock: Arc<dyn Clock>,
+    anchor: Instant,
+    anchor_millis: u64,
+}
+
+impl app::Clock for ForeignClock {
+    fn now(&self) -> Instant {
+        let elapsed = self.clock.now_millis().saturating_sub(self.anchor_millis);
+        self.anchor + Duration::from_millis(elapsed)
     }
 }
 
-/// Apple targets have no portable adapter: they report the provider as unavailable.
+struct ForeignSleeper(Arc<dyn Sleeper>);
+
+#[async_trait]
+impl Sleeping for ForeignSleeper {
+    async fn sleep(&self, duration: Duration) {
+        let millis = u64::try_from(duration.as_millis()).unwrap_or(u64::MAX);
+        self.0.sleep(millis).await;
+    }
+}
+
+/// The system clock and tokio timers unless the shell injects its own.
+pub(crate) fn coordinator_runtime(
+    executor: Arc<dyn UiExecutor>,
+    clock: Option<Arc<dyn Clock>>,
+    sleeper: Option<Arc<dyn Sleeper>>,
+) -> CoordinatorRuntime {
+    CoordinatorRuntime {
+        spawner: Arc::new(UiSpawner(executor)),
+        clock: match clock {
+            Some(clock) => Arc::new(ForeignClock {
+                anchor: Instant::now(),
+                anchor_millis: clock.now_millis(),
+                clock,
+            }),
+            None => Arc::new(SystemClock),
+        },
+        sleeper: match sleeper {
+            Some(sleeper) => Arc::new(ForeignSleeper(sleeper)),
+            None => Arc::new(TokioSleeper),
+        },
+    }
+}
+
+/// Apple targets without a local provider report the provider as unavailable.
 fn apple_unavailable(capability: ProviderCapability) -> PortError {
-    PortError::ProviderUnavailable(ProviderUnavailableError {
-        capability,
-        reason: ProviderUnavailabilityReason::UnsupportedDevice,
-    })
+    unavailable(capability, ProviderUnavailabilityReason::UnsupportedDevice)
+}
+
+fn unavailable(capability: ProviderCapability, reason: ProviderUnavailabilityReason) -> PortError {
+    PortError::ProviderUnavailable(ProviderUnavailableError { capability, reason })
+}
+
+/// Swift `AppleSpeechTranscriptionService.transcribe` after recognition.
+async fn local_transcribe(
+    local: Arc<dyn LocalSpeechProvider>,
+    audio_path: String,
+    locale_identifier: Option<String>,
+    dictionary_terms: Vec<String>,
+) -> Result<String, PortError> {
+    let text = local
+        .transcribe(audio_path, locale_identifier, dictionary_terms)
+        .await?;
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(unavailable(
+            ProviderCapability::Stt,
+            ProviderUnavailabilityReason::MissingConfiguration,
+        ));
+    }
+    Ok(text.to_owned())
+}
+
+/// Swift `AppleFoundationCleanupService.clean(text:request:)`.
+async fn local_clean(
+    local: Arc<dyn LocalCleanupProvider>,
+    text: String,
+    prompt: String,
+    locale_identifier: Option<String>,
+) -> Result<String, PortError> {
+    let missing = || {
+        unavailable(
+            ProviderCapability::Ttt,
+            ProviderUnavailabilityReason::MissingConfiguration,
+        )
+    };
+    local.preflight(locale_identifier.clone()).await?;
+    if text.trim().is_empty() {
+        return Err(missing());
+    }
+    let instructions =
+        CleanupTransformationPolicy::system_instructions(locale_identifier.as_deref());
+    let input = CleanupTransformationPolicy::input(&prompt, &text);
+    let response = local
+        .respond(instructions.to_owned(), input.clone())
+        .await?;
+    let result = response.trim();
+    if result.is_empty() {
+        return Err(missing());
+    }
+    let echoed = CleanupTransformationPolicy::should_use_raw_transcript(
+        result,
+        &text,
+        &prompt,
+        Some(instructions),
+        Some(&input),
+    );
+    Ok(if echoed { text.trim() } else { result }.to_owned())
 }
 
 /// Swift `ProviderSpeechRouter`. Provider calls run on `RUNTIME`, off the UI thread.
 pub(crate) struct SpeechRouter {
     remote: Arc<dyn core::SpeechTranscribing>,
+    local: Option<Arc<dyn LocalSpeechProvider>>,
 }
 
 impl SpeechRouter {
-    pub(crate) fn new(encoder: Option<Arc<dyn AudioUploadEncoder>>) -> Self {
+    pub(crate) fn new(
+        encoder: Option<Arc<dyn AudioUploadEncoder>>,
+        local: Option<Arc<dyn LocalSpeechProvider>>,
+    ) -> Self {
         let encoder = encoder.map(|e| Arc::new(Encoder(e)) as Arc<dyn core::AudioUploadEncoding>);
         Self {
             remote: Arc::new(OpenAITranscriptionService::new(encoder)),
+            local,
         }
     }
 }
@@ -343,9 +517,20 @@ impl core::SpeechTranscribing for SpeechRouter {
     }
 
     async fn preflight(&self, request: &TranscriptionRequest) -> Result<(), PortError> {
-        match request.target {
-            TranscriptionTarget::Remote => Ok(()),
-            TranscriptionTarget::Apple { .. } => Err(apple_unavailable(ProviderCapability::Stt)),
+        match (&request.target, &self.local) {
+            (TranscriptionTarget::Remote, _) => Ok(()),
+            (TranscriptionTarget::Apple { .. }, None) => {
+                Err(apple_unavailable(ProviderCapability::Stt))
+            }
+            (
+                TranscriptionTarget::Apple {
+                    locale_identifier, ..
+                },
+                Some(local),
+            ) => {
+                let (local, locale_identifier) = (local.clone(), locale_identifier.clone());
+                on_runtime(async move { Ok(local.preflight(locale_identifier).await?) }).await
+            }
         }
     }
 
@@ -354,14 +539,28 @@ impl core::SpeechTranscribing for SpeechRouter {
         audio_path: &Path,
         request: &TranscriptionRequest,
     ) -> Result<String, PortError> {
-        match request.target {
+        match &request.target {
             TranscriptionTarget::Remote => {
                 let (remote, audio_path) = (self.remote.clone(), audio_path.to_path_buf());
                 let request = request.clone();
                 on_runtime(async move { remote.transcribe_request(&audio_path, &request).await })
                     .await
             }
-            TranscriptionTarget::Apple { .. } => Err(apple_unavailable(ProviderCapability::Stt)),
+            TranscriptionTarget::Apple {
+                locale_identifier,
+                dictionary_terms,
+            } => {
+                let Some(local) = self.local.clone() else {
+                    return Err(apple_unavailable(ProviderCapability::Stt));
+                };
+                on_runtime(local_transcribe(
+                    local,
+                    path_string(audio_path),
+                    locale_identifier.clone(),
+                    dictionary_terms.clone(),
+                ))
+                .await
+            }
         }
     }
 }
@@ -371,14 +570,19 @@ pub(crate) struct CleanupRouter {
     remote: Arc<dyn core::TextCleaning>,
     anthropic: Arc<dyn core::TextCleaning>,
     codex: Arc<dyn core::TextCleaning>,
+    local: Option<Arc<dyn LocalCleanupProvider>>,
 }
 
 impl CleanupRouter {
-    pub(crate) fn new(codex: Option<Arc<dyn core::CodexAccessTokenProviding>>) -> Self {
+    pub(crate) fn new(
+        codex: Option<Arc<dyn core::CodexAccessTokenProviding>>,
+        local: Option<Arc<dyn LocalCleanupProvider>>,
+    ) -> Self {
         Self {
             remote: Arc::new(OpenAITextCleanupService::new()),
             anthropic: Arc::new(AnthropicTextCleanupService::new()),
             codex: Arc::new(CodexCleanupService::new(codex)),
+            local,
         }
     }
 }
@@ -405,8 +609,12 @@ impl core::TextCleaning for CleanupRouter {
     }
 
     async fn preflight(&self, request: &CleanupRequest) -> Result<(), PortError> {
-        match request.target {
-            CleanupTarget::Apple { .. } => Err(apple_unavailable(ProviderCapability::Ttt)),
+        match (&request.target, &self.local) {
+            (CleanupTarget::Apple { .. }, None) => Err(apple_unavailable(ProviderCapability::Ttt)),
+            (CleanupTarget::Apple { locale_identifier }, Some(local)) => {
+                let (local, locale_identifier) = (local.clone(), locale_identifier.clone());
+                on_runtime(async move { Ok(local.preflight(locale_identifier).await?) }).await
+            }
             _ => Ok(()),
         }
     }
@@ -416,11 +624,22 @@ impl core::TextCleaning for CleanupRouter {
         text: &str,
         request: &CleanupRequest,
     ) -> Result<String, PortError> {
-        let cleaner = match request.target {
+        let cleaner = match &request.target {
             CleanupTarget::Remote => self.remote.clone(),
             CleanupTarget::Anthropic => self.anthropic.clone(),
             CleanupTarget::Codex => self.codex.clone(),
-            CleanupTarget::Apple { .. } => return Err(apple_unavailable(ProviderCapability::Ttt)),
+            CleanupTarget::Apple { locale_identifier } => {
+                let Some(local) = self.local.clone() else {
+                    return Err(apple_unavailable(ProviderCapability::Ttt));
+                };
+                return on_runtime(local_clean(
+                    local,
+                    text.to_owned(),
+                    request.prompt.clone(),
+                    locale_identifier.clone(),
+                ))
+                .await;
+            }
         };
         let (text, request) = (text.to_owned(), request.clone());
         on_runtime(async move { cleaner.clean_request(&text, &request).await }).await
@@ -475,6 +694,7 @@ mod tests {
     async fn routes_remote_transcription() {
         let router = SpeechRouter {
             remote: Arc::new(SpeechStub),
+            local: None,
         };
         let mut request = TranscriptionRequest::new(
             ProviderConfiguration::openai_transcription(),
@@ -521,6 +741,7 @@ mod tests {
             remote: Arc::new(CleanerStub("remote")),
             anthropic: Arc::new(CleanerStub("anthropic")),
             codex: Arc::new(CleanerStub("codex")),
+            local: None,
         };
         let request = |configuration, format, prompt: &str, target| CleanupRequest {
             target,
@@ -594,6 +815,182 @@ mod tests {
         assert_eq!(
             router.clean_request("raw", &apple).await,
             unavailable.map(|()| String::new())
+        );
+    }
+
+    struct LocalStub {
+        calls: Mutex<Vec<String>>,
+        response: &'static str,
+    }
+
+    impl LocalStub {
+        fn new(response: &'static str) -> Arc<Self> {
+            Arc::new(Self {
+                calls: Mutex::new(Vec::new()),
+                response,
+            })
+        }
+    }
+
+    #[async_trait]
+    impl LocalSpeechProvider for LocalStub {
+        async fn preflight(&self, locale: Option<String>) -> Result<(), EntrevoixError> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("preflight:{locale:?}"));
+            Ok(())
+        }
+        async fn transcribe(
+            &self,
+            audio_path: String,
+            locale: Option<String>,
+            terms: Vec<String>,
+        ) -> Result<String, EntrevoixError> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("transcribe:{audio_path}:{locale:?}:{terms:?}"));
+            Ok(self.response.into())
+        }
+    }
+
+    #[async_trait]
+    impl LocalCleanupProvider for LocalStub {
+        async fn preflight(&self, locale: Option<String>) -> Result<(), EntrevoixError> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("preflight:{locale:?}"));
+            Ok(())
+        }
+        /// An empty `response` echoes the input, as a model repeating its prompt would.
+        async fn respond(
+            &self,
+            instructions: String,
+            input: String,
+        ) -> Result<String, EntrevoixError> {
+            self.calls.lock().unwrap().push(instructions);
+            Ok(if self.response.is_empty() {
+                input
+            } else {
+                self.response.into()
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn apple_transcription_uses_the_local_speech_provider() {
+        let local = LocalStub::new("  bonjour  ");
+        let router = SpeechRouter {
+            remote: Arc::new(SpeechStub),
+            local: Some(local.clone()),
+        };
+        let request = TranscriptionRequest {
+            target: TranscriptionTarget::Apple {
+                locale_identifier: Some("fr".into()),
+                dictionary_terms: vec!["Entrevoix".into()],
+            },
+            ..TranscriptionRequest::new(
+                ProviderConfiguration::openai_transcription(),
+                "",
+                None,
+                None,
+            )
+        };
+        router.preflight(&request).await.unwrap();
+        assert_eq!(
+            router
+                .transcribe_request(Path::new("/tmp/apple.wav"), &request)
+                .await,
+            Ok("bonjour".into())
+        );
+        assert_eq!(
+            *local.calls.lock().unwrap(),
+            [
+                "preflight:Some(\"fr\")",
+                "transcribe:/tmp/apple.wav:Some(\"fr\"):[\"Entrevoix\"]"
+            ]
+        );
+
+        let blank = SpeechRouter {
+            remote: Arc::new(SpeechStub),
+            local: Some(LocalStub::new(" \n")),
+        };
+        assert_eq!(
+            blank
+                .transcribe_request(Path::new("/tmp/apple.wav"), &request)
+                .await,
+            Err(unavailable(
+                ProviderCapability::Stt,
+                ProviderUnavailabilityReason::MissingConfiguration
+            ))
+        );
+    }
+
+    fn apple_cleanup(locale: Option<&str>) -> CleanupRequest {
+        CleanupRequest {
+            target: CleanupTarget::Apple {
+                locale_identifier: locale.map(str::to_owned),
+            },
+            ..CleanupRequest::new(
+                ProviderConfiguration::openai_responses(),
+                "",
+                CleanupApiFormat::Responses,
+                "Clean it.",
+                CleanupFailurePolicy::Stop,
+            )
+        }
+    }
+
+    fn cleanup_router(local: &Arc<LocalStub>) -> CleanupRouter {
+        CleanupRouter {
+            remote: Arc::new(CleanerStub("remote")),
+            anthropic: Arc::new(CleanerStub("anthropic")),
+            codex: Arc::new(CleanerStub("codex")),
+            local: Some(local.clone()),
+        }
+    }
+
+    #[tokio::test]
+    async fn apple_cleanup_applies_the_transformation_policy() {
+        let local = LocalStub::new(" Cleaned. ");
+        let router = cleanup_router(&local);
+        let request = apple_cleanup(Some("en-US"));
+        router.preflight(&request).await.unwrap();
+        assert_eq!(
+            router.clean_request("raw text", &request).await,
+            Ok("Cleaned.".into())
+        );
+        assert_eq!(
+            local.calls.lock().unwrap()[1..],
+            [
+                "preflight:Some(\"en-US\")",
+                CleanupTransformationPolicy::ENGLISH_SYSTEM_INSTRUCTIONS
+            ]
+        );
+        assert_eq!(
+            router.clean_request("  \n", &request).await,
+            Err(unavailable(
+                ProviderCapability::Ttt,
+                ProviderUnavailabilityReason::MissingConfiguration
+            ))
+        );
+    }
+
+    #[tokio::test]
+    async fn apple_cleanup_echo_returns_the_trimmed_raw_transcript() {
+        let local = LocalStub::new("");
+        let router = cleanup_router(&local);
+        assert_eq!(
+            router
+                .clean_request("  raw text \n", &apple_cleanup(None))
+                .await,
+            Ok("raw text".into())
+        );
+        assert_eq!(
+            local.calls.lock().unwrap()[1],
+            CleanupTransformationPolicy::SYSTEM_INSTRUCTIONS
         );
     }
 }

@@ -15,8 +15,9 @@ pub use audio::*;
 pub use codex::*;
 pub use coordinator::*;
 pub use ports::{
-    AudioRecorder, AudioUploadEncoder, Logger, MicrophonePermission, PreferencesSource,
-    SecretStore, TextDelivery, UiExecutor, UiJob,
+    AudioCaptureTrimmer, AudioRecorder, AudioUploadEncoder, Clock, LocalCleanupProvider,
+    LocalSpeechProvider, Logger, MicrophonePermission, PreferencesSource, SecretStore, Sleeper,
+    TextDelivery, UiExecutor, UiJob,
 };
 pub use preferences::*;
 pub use types::*;
