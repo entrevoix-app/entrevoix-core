@@ -514,7 +514,8 @@ async fn oversized_responses_are_refused() {
 }
 
 // OpenAITextCleanupServiceTests (app). Not ported: `request.timeoutInterval` (not observable on
-// the wire) and the non-HTTP `URLResponse` case (reqwest only yields HTTP responses).
+// the wire), the non-HTTP `URLResponse` case (reqwest only yields HTTP responses) and the
+// localized `errorDescription` text, which stays in the Swift shell.
 
 fn cleanup_configuration(
     server: &TestServer,
@@ -1005,11 +1006,8 @@ async fn cleanup_validation_failures_do_not_use_transport() {
     assert!(server.requests().is_empty());
 }
 
-/// A loopback URL with nothing listening, so the request fails in transport.
-fn unreachable_url() -> String {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    format!("http://{}/v1", listener.local_addr().unwrap())
-}
+/// Port 1 on loopback has nothing listening, so the request fails in transport.
+const UNREACHABLE_URL: &str = "http://127.0.0.1:1/v1";
 
 // Swift: OpenAITextCleanupServiceTests.swift:340 testInvalidEmptyHTTPAndTransportResponses
 #[tokio::test]
@@ -1048,7 +1046,7 @@ async fn cleanup_invalid_empty_http_and_transport_responses() {
 
     // Swift rethrows the transport's own error; here it is an unloggable transport failure.
     let mut configuration =
-        ProviderConfiguration::new("Cleanup", unreachable_url(), "responses", "m");
+        ProviderConfiguration::new("Cleanup", UNREACHABLE_URL, "responses", "m");
     configuration.authentication = AuthenticationMode::None;
     let error = OpenAITextCleanupService::new()
         .clean(
@@ -1067,7 +1065,8 @@ async fn cleanup_invalid_empty_http_and_transport_responses() {
 }
 
 // OpenAITranscriptionServiceTests (app). Not ported: `request.timeoutInterval`, the non-HTTP
-// `URLResponse` case, and the m4a/FLAC encoding tests at :254 and :310 (the encoder is native).
+// `URLResponse` case, the localized `errorDescription` text, and the m4a/FLAC encoding tests at
+// :254 and :310 (the encoder is native).
 
 fn transcription_configuration(
     server: &TestServer,
@@ -1290,7 +1289,7 @@ async fn transcription_response_and_http_failures() {
 
     // Swift rethrows the transport's own error; here it is an unloggable transport failure.
     let mut configuration =
-        ProviderConfiguration::new("STT", unreachable_url(), "audio/transcriptions", "m");
+        ProviderConfiguration::new("STT", UNREACHABLE_URL, "audio/transcriptions", "m");
     configuration.authentication = AuthenticationMode::None;
     let error = OpenAITranscriptionService::new(None)
         .transcribe(&source, &configuration, "", None, None)
