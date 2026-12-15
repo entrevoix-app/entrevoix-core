@@ -124,7 +124,8 @@ pub trait Clock: Send + Sync {
     fn now_millis(&self) -> u64;
 }
 
-/// Sleeps for the recording watchdog. Dropping the future cancels the sleep.
+/// Sleeps for the recording watchdog. The core drops the call to cancel it, so return
+/// promptly when the task is cancelled.
 #[uniffi::export(with_foreign)]
 #[async_trait]
 pub trait Sleeper: Send + Sync {

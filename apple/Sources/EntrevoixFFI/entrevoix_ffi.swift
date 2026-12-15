@@ -4673,7 +4673,8 @@ public func FfiConverterTypeSecretStore_lower(_ value: SecretStore) -> UInt64 {
 
 
 /**
- * Sleeps for the recording watchdog. Dropping the future cancels the sleep.
+ * Sleeps for the recording watchdog. The core drops the call to cancel it, so return
+ * promptly when the task is cancelled.
  */
 public protocol Sleeper: AnyObject, Sendable {
     
@@ -4681,7 +4682,8 @@ public protocol Sleeper: AnyObject, Sendable {
     
 }
 /**
- * Sleeps for the recording watchdog. Dropping the future cancels the sleep.
+ * Sleeps for the recording watchdog. The core drops the call to cancel it, so return
+ * promptly when the task is cancelled.
  */
 open class SleeperImpl: Sleeper, @unchecked Sendable {
     fileprivate let handle: UInt64
