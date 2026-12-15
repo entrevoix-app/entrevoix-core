@@ -3,8 +3,8 @@
 import PackageDescription
 
 // Set by the release workflow; empty until the first release.
-let releaseURL = "https://github.com/entrevoix-app/entrevoix-core/releases/download/v0.2.0/EntrevoixCoreFFI.xcframework.zip"
-let releaseChecksum = "63ae083a7a37a72d41689fee3722c54d6f64bd444402c575d854e49f55c1d9f8"
+let releaseURL = "https://github.com/entrevoix-app/entrevoix-core/releases/download/v0.3.0/EntrevoixCoreFFI.xcframework.zip"
+let releaseChecksum = "99e1f85590565972c74c58f31b7dc890392b9d7c331ed5b5a7416b4973ef0d55"
 
 // ENTREVOIX_CORE_LOCAL=1 uses the framework built by scripts/build-xcframework.sh.
 let binary: Target =
