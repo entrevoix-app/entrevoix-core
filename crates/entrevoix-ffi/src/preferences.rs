@@ -263,6 +263,16 @@ pub fn remote_provider_validated(
     })
 }
 
+/// What blocks a schema-8 `ProviderConfiguration` (Swift `ProviderConfiguration.validationIssues`).
+#[uniffi::export]
+pub fn provider_configuration_validation_issues(
+    configuration_json: String,
+    api_key: String,
+) -> Result<Vec<ProviderValidationIssue>, EntrevoixError> {
+    let configuration: ProviderConfiguration = serde_json::from_str(&configuration_json)?;
+    Ok(configuration.validation_issues(&api_key))
+}
+
 /// The JSON of a new `STTCapability()` or `TTTCapability()`.
 #[uniffi::export]
 pub fn remote_provider_capability_default(capability: ProviderCapability) -> String {
@@ -476,6 +486,24 @@ mod tests {
                 .issues,
             vec![ProviderValidationIssue::MissingApiKey]
         );
+    }
+
+    #[test]
+    fn configuration_validation_checks_the_endpoint_and_key() {
+        let configuration = encode(&ProviderConfiguration::openai_transcription());
+        assert_eq!(
+            provider_configuration_validation_issues(configuration, String::new()).unwrap(),
+            vec![ProviderValidationIssue::MissingApiKey]
+        );
+        assert_eq!(
+            provider_configuration_validation_issues(
+                r#"{"baseURL":"ftp://example.com","model":"m"}"#.into(),
+                "key".into()
+            )
+            .unwrap(),
+            vec![ProviderValidationIssue::InvalidEndpoint]
+        );
+        assert!(provider_configuration_validation_issues("{".into(), String::new()).is_err());
     }
 
     #[test]

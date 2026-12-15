@@ -9558,6 +9558,18 @@ public func preferencesProviderReferencesNormalized(preferencesJson: String)thro
 })
 }
 /**
+ * What blocks a schema-8 `ProviderConfiguration` (Swift `ProviderConfiguration.validationIssues`).
+ */
+public func providerConfigurationValidationIssues(configurationJson: String, apiKey: String)throws  -> [ProviderValidationIssue]  {
+    return try  FfiConverterSequenceTypeProviderValidationIssue.lift(try rustCallWithError(FfiConverterTypeEntrevoixError_lift) {
+        uniffiCallStatus in
+    uniffi_entrevoix_ffi_fn_func_provider_configuration_validation_issues(
+        FfiConverterString.lower(configurationJson),
+        FfiConverterString.lower(apiKey),uniffiCallStatus
+    )
+})
+}
+/**
  * The JSON of a new `STTCapability()` or `TTTCapability()`.
  */
 public func remoteProviderCapabilityDefault(capability: ProviderCapability) -> String  {
@@ -9715,6 +9727,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_entrevoix_ffi_checksum_func_preferences_provider_references_normalized() != 22842) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_entrevoix_ffi_checksum_func_provider_configuration_validation_issues() != 56492) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_entrevoix_ffi_checksum_func_remote_provider_capability_default() != 59060) {
