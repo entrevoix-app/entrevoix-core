@@ -1,5 +1,3 @@
 # Swift tests intentionally without a Rust mirror, as "<File>.swift <name>  # reason".
 TestSupport.swift testDictationRequest  # :411, fixture helper, not a test
 DictationCoordinatorTests.swift testRequest  # :984, fixture helper, not a test
-OpenAITranscriptionServiceTests.swift testSelectedUploadFormatsEncodeAudioAndUseMatchingMultipartMetadata  # :254, m4a/flac encoding stays native
-OpenAITranscriptionServiceTests.swift testEncodingFailureDoesNotUploadAudio  # :310, native encoder failure path

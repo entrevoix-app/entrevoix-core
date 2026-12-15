@@ -221,6 +221,8 @@ fn extracted_audio(body: &[u8], mime_type: &str) -> Vec<u8> {
 }
 
 // Swift: OpenAITranscriptionServiceTests.swift::remoteTranscriptionEncodesSelectedUploadFormat
+// Swift: OpenAITranscriptionServiceTests.swift:254 testSelectedUploadFormatsEncodeAudioAndUseMatchingMultipartMetadata
+// The m4a half is checked through a fake encoder; the native AAC encoder stays in the app.
 // FLAC is no longer offered: the m4a half goes through the encoder port, and a stored
 // "flac" format now uploads the WAV capture unchanged.
 #[tokio::test]
@@ -262,6 +264,7 @@ async fn remote_transcription_encodes_selected_upload_format() {
 }
 
 // Swift: OpenAITranscriptionServiceTests.swift::remoteTranscriptionDoesNotUploadWhenEncodingFails
+// Swift: OpenAITranscriptionServiceTests.swift:310 testEncodingFailureDoesNotUploadAudio
 #[tokio::test]
 async fn remote_transcription_does_not_upload_when_encoding_fails() {
     let source = temporary_audio_file(&[0x00, 0x01, 0x02]).unwrap();
