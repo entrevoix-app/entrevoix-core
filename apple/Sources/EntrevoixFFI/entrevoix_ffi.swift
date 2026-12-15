@@ -640,6 +640,242 @@ fileprivate struct FfiConverterData: FfiConverterRustBuffer {
 
 
 /**
+ * A native capture trimmer (Apple Speech); without one the energy trimmer runs.
+ */
+public protocol AudioCaptureTrimmer: AnyObject, Sendable {
+    
+    func processCapture(audioPath: String, language: String?, removeEdgeSilence: Bool, reduceInternalPauses: Bool) async  -> AudioCaptureTrimResult
+    
+}
+/**
+ * A native capture trimmer (Apple Speech); without one the energy trimmer runs.
+ */
+open class AudioCaptureTrimmerImpl: AudioCaptureTrimmer, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_entrevoix_ffi_fn_clone_audiocapturetrimmer(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_entrevoix_ffi_fn_free_audiocapturetrimmer(handle, $0) }
+    }
+
+    
+
+    
+open func processCapture(audioPath: String, language: String?, removeEdgeSilence: Bool, reduceInternalPauses: Bool)async  -> AudioCaptureTrimResult  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_entrevoix_ffi_fn_method_audiocapturetrimmer_process_capture(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(audioPath),FfiConverterOptionString.lower(language),FfiConverterBool.lower(removeEdgeSilence),FfiConverterBool.lower(reduceInternalPauses)
+                )
+            },
+            pollFunc: ffi_entrevoix_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_entrevoix_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_entrevoix_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeAudioCaptureTrimResult_lift,
+            errorHandler: nil
+            
+        )
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceAudioCaptureTrimmer {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceAudioCaptureTrimmer = UniffiVTableCallbackInterfaceAudioCaptureTrimmer(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypeAudioCaptureTrimmer.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface AudioCaptureTrimmer: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypeAudioCaptureTrimmer.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface AudioCaptureTrimmer: handle missing in uniffiClone")
+            }
+        },
+        processCapture: { (
+            uniffiHandle: UInt64,
+            audioPath: RustBuffer,
+            language: RustBuffer,
+            removeEdgeSilence: Int8,
+            reduceInternalPauses: Int8,
+            uniffiFutureCallback: @escaping UniffiForeignFutureCompleteRustBuffer,
+            uniffiCallbackData: UInt64,
+            uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
+        ) in
+            let makeCall = {
+                () async throws -> AudioCaptureTrimResult in
+                guard let uniffiObj = try? FfiConverterTypeAudioCaptureTrimmer.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return await uniffiObj.processCapture(
+                     audioPath: try FfiConverterString.lift(audioPath),
+                     language: try FfiConverterOptionString.lift(language),
+                     removeEdgeSilence: try FfiConverterBool.lift(removeEdgeSilence),
+                     reduceInternalPauses: try FfiConverterBool.lift(reduceInternalPauses)
+                )
+            }
+
+            let uniffiHandleSuccess = { (returnValue: AudioCaptureTrimResult) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultRustBuffer(
+                        returnValue: FfiConverterTypeAudioCaptureTrimResult_lower(returnValue),
+                        callStatus: RustCallStatus()
+                    )
+                )
+            }
+            let uniffiHandleError = { (statusCode, errorBuf) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultRustBuffer(
+                        returnValue: RustBuffer.empty(),
+                        callStatus: RustCallStatus(code: statusCode, errorBuf: errorBuf)
+                    )
+                )
+            }
+            uniffiTraitInterfaceCallAsync(
+                makeCall: makeCall,
+                handleSuccess: uniffiHandleSuccess,
+                handleError: uniffiHandleError,
+                droppedCallback: uniffiOutDroppedCallback
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceAudioCaptureTrimmer> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceAudioCaptureTrimmer>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitAudioCaptureTrimmer() {
+    uniffi_entrevoix_ffi_fn_init_callback_vtable_audiocapturetrimmer(UniffiCallbackInterfaceAudioCaptureTrimmer.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeAudioCaptureTrimmer: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<AudioCaptureTrimmer>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = AudioCaptureTrimmer
+
+    public static func lift(_ handle: UInt64) throws -> AudioCaptureTrimmer {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return AudioCaptureTrimmerImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: AudioCaptureTrimmer) -> UInt64 {
+         if let rustImpl = value as? AudioCaptureTrimmerImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> AudioCaptureTrimmer {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: AudioCaptureTrimmer, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAudioCaptureTrimmer_lift(_ handle: UInt64) throws -> AudioCaptureTrimmer {
+    return try FfiConverterTypeAudioCaptureTrimmer.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeAudioCaptureTrimmer_lower(_ value: AudioCaptureTrimmer) -> UInt64 {
+    return FfiConverterTypeAudioCaptureTrimmer.lower(value)
+}
+
+
+
+
+
+
+/**
  * Records 16-bit mono WAV captures (`AudioRecording`).
  */
 public protocol AudioRecorder: AnyObject, Sendable {
@@ -1250,6 +1486,208 @@ public func FfiConverterTypeAudioUploadEncoder_lift(_ handle: UInt64) throws -> 
 #endif
 public func FfiConverterTypeAudioUploadEncoder_lower(_ value: AudioUploadEncoder) -> UInt64 {
     return FfiConverterTypeAudioUploadEncoder.lower(value)
+}
+
+
+
+
+
+
+/**
+ * A monotonic clock in milliseconds, for the recording minimum and the shortcut debounce.
+ */
+public protocol Clock: AnyObject, Sendable {
+    
+    func nowMillis()  -> UInt64
+    
+}
+/**
+ * A monotonic clock in milliseconds, for the recording minimum and the shortcut debounce.
+ */
+open class ClockImpl: Clock, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_entrevoix_ffi_fn_clone_clock(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_entrevoix_ffi_fn_free_clock(handle, $0) }
+    }
+
+    
+
+    
+open func nowMillis() -> UInt64  {
+    return try!  FfiConverterUInt64.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_entrevoix_ffi_fn_method_clock_now_millis(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceClock {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceClock = UniffiVTableCallbackInterfaceClock(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypeClock.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface Clock: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypeClock.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface Clock: handle missing in uniffiClone")
+            }
+        },
+        nowMillis: { (
+            uniffiHandle: UInt64,
+            uniffiOutReturn: UnsafeMutablePointer<UInt64>,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> UInt64 in
+                guard let uniffiObj = try? FfiConverterTypeClock.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.nowMillis(
+                )
+            }
+
+            
+            let writeReturn = { uniffiOutReturn.pointee = FfiConverterUInt64.lower($0) }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceClock> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceClock>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitClock() {
+    uniffi_entrevoix_ffi_fn_init_callback_vtable_clock(UniffiCallbackInterfaceClock.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeClock: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<Clock>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = Clock
+
+    public static func lift(_ handle: UInt64) throws -> Clock {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return ClockImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: Clock) -> UInt64 {
+         if let rustImpl = value as? ClockImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Clock {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: Clock, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeClock_lift(_ handle: UInt64) throws -> Clock {
+    return try FfiConverterTypeClock.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeClock_lower(_ value: Clock) -> UInt64 {
+    return FfiConverterTypeClock.lower(value)
 }
 
 
@@ -2773,6 +3211,598 @@ public func FfiConverterTypeDictationPresenter_lower(_ value: DictationPresenter
 
 
 /**
+ * An on-device language model (Foundation Models). Rust builds the instructions and input
+ * with `CleanupTransformationPolicy` and checks the response.
+ */
+public protocol LocalCleanupProvider: AnyObject, Sendable {
+    
+    func preflight(localeIdentifier: String?) async throws 
+    
+    /**
+     * Answers `input` greedily in a session started with `instructions`.
+     */
+    func respond(instructions: String, input: String) async throws  -> String
+    
+}
+/**
+ * An on-device language model (Foundation Models). Rust builds the instructions and input
+ * with `CleanupTransformationPolicy` and checks the response.
+ */
+open class LocalCleanupProviderImpl: LocalCleanupProvider, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_entrevoix_ffi_fn_clone_localcleanupprovider(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_entrevoix_ffi_fn_free_localcleanupprovider(handle, $0) }
+    }
+
+    
+
+    
+open func preflight(localeIdentifier: String?)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_entrevoix_ffi_fn_method_localcleanupprovider_preflight(
+                        self.uniffiCloneHandle(),FfiConverterOptionString.lower(localeIdentifier)
+                )
+            },
+            pollFunc: ffi_entrevoix_ffi_rust_future_poll_void,
+            completeFunc: ffi_entrevoix_ffi_rust_future_complete_void,
+            freeFunc: ffi_entrevoix_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeEntrevoixError_lift
+        )
+}
+    
+    /**
+     * Answers `input` greedily in a session started with `instructions`.
+     */
+open func respond(instructions: String, input: String)async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_entrevoix_ffi_fn_method_localcleanupprovider_respond(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(instructions),FfiConverterString.lower(input)
+                )
+            },
+            pollFunc: ffi_entrevoix_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_entrevoix_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_entrevoix_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeEntrevoixError_lift
+        )
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceLocalCleanupProvider {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceLocalCleanupProvider = UniffiVTableCallbackInterfaceLocalCleanupProvider(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypeLocalCleanupProvider.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface LocalCleanupProvider: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypeLocalCleanupProvider.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface LocalCleanupProvider: handle missing in uniffiClone")
+            }
+        },
+        preflight: { (
+            uniffiHandle: UInt64,
+            localeIdentifier: RustBuffer,
+            uniffiFutureCallback: @escaping UniffiForeignFutureCompleteVoid,
+            uniffiCallbackData: UInt64,
+            uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
+        ) in
+            let makeCall = {
+                () async throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeLocalCleanupProvider.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return try await uniffiObj.preflight(
+                     localeIdentifier: try FfiConverterOptionString.lift(localeIdentifier)
+                )
+            }
+
+            let uniffiHandleSuccess = { (returnValue: ()) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultVoid(
+                        callStatus: RustCallStatus()
+                    )
+                )
+            }
+            let uniffiHandleError = { (statusCode, errorBuf) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultVoid(
+                        callStatus: RustCallStatus(code: statusCode, errorBuf: errorBuf)
+                    )
+                )
+            }
+            uniffiTraitInterfaceCallAsyncWithError(
+                makeCall: makeCall,
+                handleSuccess: uniffiHandleSuccess,
+                handleError: uniffiHandleError,
+                lowerError: FfiConverterTypeEntrevoixError_lower,
+                droppedCallback: uniffiOutDroppedCallback
+            )
+        },
+        respond: { (
+            uniffiHandle: UInt64,
+            instructions: RustBuffer,
+            input: RustBuffer,
+            uniffiFutureCallback: @escaping UniffiForeignFutureCompleteRustBuffer,
+            uniffiCallbackData: UInt64,
+            uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
+        ) in
+            let makeCall = {
+                () async throws -> String in
+                guard let uniffiObj = try? FfiConverterTypeLocalCleanupProvider.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return try await uniffiObj.respond(
+                     instructions: try FfiConverterString.lift(instructions),
+                     input: try FfiConverterString.lift(input)
+                )
+            }
+
+            let uniffiHandleSuccess = { (returnValue: String) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultRustBuffer(
+                        returnValue: FfiConverterString.lower(returnValue),
+                        callStatus: RustCallStatus()
+                    )
+                )
+            }
+            let uniffiHandleError = { (statusCode, errorBuf) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultRustBuffer(
+                        returnValue: RustBuffer.empty(),
+                        callStatus: RustCallStatus(code: statusCode, errorBuf: errorBuf)
+                    )
+                )
+            }
+            uniffiTraitInterfaceCallAsyncWithError(
+                makeCall: makeCall,
+                handleSuccess: uniffiHandleSuccess,
+                handleError: uniffiHandleError,
+                lowerError: FfiConverterTypeEntrevoixError_lower,
+                droppedCallback: uniffiOutDroppedCallback
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceLocalCleanupProvider> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceLocalCleanupProvider>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitLocalCleanupProvider() {
+    uniffi_entrevoix_ffi_fn_init_callback_vtable_localcleanupprovider(UniffiCallbackInterfaceLocalCleanupProvider.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLocalCleanupProvider: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<LocalCleanupProvider>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = LocalCleanupProvider
+
+    public static func lift(_ handle: UInt64) throws -> LocalCleanupProvider {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return LocalCleanupProviderImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: LocalCleanupProvider) -> UInt64 {
+         if let rustImpl = value as? LocalCleanupProviderImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LocalCleanupProvider {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: LocalCleanupProvider, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLocalCleanupProvider_lift(_ handle: UInt64) throws -> LocalCleanupProvider {
+    return try FfiConverterTypeLocalCleanupProvider.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLocalCleanupProvider_lower(_ value: LocalCleanupProvider) -> UInt64 {
+    return FfiConverterTypeLocalCleanupProvider.lower(value)
+}
+
+
+
+
+
+
+/**
+ * On-device speech recognition (Apple Speech). Errors should be `ProviderUnavailable`.
+ */
+public protocol LocalSpeechProvider: AnyObject, Sendable {
+    
+    func preflight(localeIdentifier: String?) async throws 
+    
+    func transcribe(audioPath: String, localeIdentifier: String?, dictionaryTerms: [String]) async throws  -> String
+    
+}
+/**
+ * On-device speech recognition (Apple Speech). Errors should be `ProviderUnavailable`.
+ */
+open class LocalSpeechProviderImpl: LocalSpeechProvider, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_entrevoix_ffi_fn_clone_localspeechprovider(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_entrevoix_ffi_fn_free_localspeechprovider(handle, $0) }
+    }
+
+    
+
+    
+open func preflight(localeIdentifier: String?)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_entrevoix_ffi_fn_method_localspeechprovider_preflight(
+                        self.uniffiCloneHandle(),FfiConverterOptionString.lower(localeIdentifier)
+                )
+            },
+            pollFunc: ffi_entrevoix_ffi_rust_future_poll_void,
+            completeFunc: ffi_entrevoix_ffi_rust_future_complete_void,
+            freeFunc: ffi_entrevoix_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeEntrevoixError_lift
+        )
+}
+    
+open func transcribe(audioPath: String, localeIdentifier: String?, dictionaryTerms: [String])async throws  -> String  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_entrevoix_ffi_fn_method_localspeechprovider_transcribe(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(audioPath),FfiConverterOptionString.lower(localeIdentifier),FfiConverterSequenceString.lower(dictionaryTerms)
+                )
+            },
+            pollFunc: ffi_entrevoix_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_entrevoix_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_entrevoix_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterString.lift,
+            errorHandler: FfiConverterTypeEntrevoixError_lift
+        )
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceLocalSpeechProvider {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceLocalSpeechProvider = UniffiVTableCallbackInterfaceLocalSpeechProvider(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypeLocalSpeechProvider.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface LocalSpeechProvider: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypeLocalSpeechProvider.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface LocalSpeechProvider: handle missing in uniffiClone")
+            }
+        },
+        preflight: { (
+            uniffiHandle: UInt64,
+            localeIdentifier: RustBuffer,
+            uniffiFutureCallback: @escaping UniffiForeignFutureCompleteVoid,
+            uniffiCallbackData: UInt64,
+            uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
+        ) in
+            let makeCall = {
+                () async throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeLocalSpeechProvider.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return try await uniffiObj.preflight(
+                     localeIdentifier: try FfiConverterOptionString.lift(localeIdentifier)
+                )
+            }
+
+            let uniffiHandleSuccess = { (returnValue: ()) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultVoid(
+                        callStatus: RustCallStatus()
+                    )
+                )
+            }
+            let uniffiHandleError = { (statusCode, errorBuf) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultVoid(
+                        callStatus: RustCallStatus(code: statusCode, errorBuf: errorBuf)
+                    )
+                )
+            }
+            uniffiTraitInterfaceCallAsyncWithError(
+                makeCall: makeCall,
+                handleSuccess: uniffiHandleSuccess,
+                handleError: uniffiHandleError,
+                lowerError: FfiConverterTypeEntrevoixError_lower,
+                droppedCallback: uniffiOutDroppedCallback
+            )
+        },
+        transcribe: { (
+            uniffiHandle: UInt64,
+            audioPath: RustBuffer,
+            localeIdentifier: RustBuffer,
+            dictionaryTerms: RustBuffer,
+            uniffiFutureCallback: @escaping UniffiForeignFutureCompleteRustBuffer,
+            uniffiCallbackData: UInt64,
+            uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
+        ) in
+            let makeCall = {
+                () async throws -> String in
+                guard let uniffiObj = try? FfiConverterTypeLocalSpeechProvider.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return try await uniffiObj.transcribe(
+                     audioPath: try FfiConverterString.lift(audioPath),
+                     localeIdentifier: try FfiConverterOptionString.lift(localeIdentifier),
+                     dictionaryTerms: try FfiConverterSequenceString.lift(dictionaryTerms)
+                )
+            }
+
+            let uniffiHandleSuccess = { (returnValue: String) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultRustBuffer(
+                        returnValue: FfiConverterString.lower(returnValue),
+                        callStatus: RustCallStatus()
+                    )
+                )
+            }
+            let uniffiHandleError = { (statusCode, errorBuf) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultRustBuffer(
+                        returnValue: RustBuffer.empty(),
+                        callStatus: RustCallStatus(code: statusCode, errorBuf: errorBuf)
+                    )
+                )
+            }
+            uniffiTraitInterfaceCallAsyncWithError(
+                makeCall: makeCall,
+                handleSuccess: uniffiHandleSuccess,
+                handleError: uniffiHandleError,
+                lowerError: FfiConverterTypeEntrevoixError_lower,
+                droppedCallback: uniffiOutDroppedCallback
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceLocalSpeechProvider> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceLocalSpeechProvider>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitLocalSpeechProvider() {
+    uniffi_entrevoix_ffi_fn_init_callback_vtable_localspeechprovider(UniffiCallbackInterfaceLocalSpeechProvider.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLocalSpeechProvider: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<LocalSpeechProvider>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = LocalSpeechProvider
+
+    public static func lift(_ handle: UInt64) throws -> LocalSpeechProvider {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return LocalSpeechProviderImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: LocalSpeechProvider) -> UInt64 {
+         if let rustImpl = value as? LocalSpeechProviderImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LocalSpeechProvider {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: LocalSpeechProvider, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLocalSpeechProvider_lift(_ handle: UInt64) throws -> LocalSpeechProvider {
+    return try FfiConverterTypeLocalSpeechProvider.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLocalSpeechProvider_lower(_ value: LocalSpeechProvider) -> UInt64 {
+    return FfiConverterTypeLocalSpeechProvider.lower(value)
+}
+
+
+
+
+
+
+/**
  * The live diagnostic log. Messages are log-safe.
  */
 public protocol Logger: AnyObject, Sendable {
@@ -3642,6 +4672,236 @@ public func FfiConverterTypeSecretStore_lower(_ value: SecretStore) -> UInt64 {
 
 
 
+/**
+ * Sleeps for the recording watchdog. The core drops the call to cancel it, so return
+ * promptly when the task is cancelled.
+ */
+public protocol Sleeper: AnyObject, Sendable {
+    
+    func sleep(millis: UInt64) async 
+    
+}
+/**
+ * Sleeps for the recording watchdog. The core drops the call to cancel it, so return
+ * promptly when the task is cancelled.
+ */
+open class SleeperImpl: Sleeper, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_entrevoix_ffi_fn_clone_sleeper(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_entrevoix_ffi_fn_free_sleeper(handle, $0) }
+    }
+
+    
+
+    
+open func sleep(millis: UInt64)async   {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_entrevoix_ffi_fn_method_sleeper_sleep(
+                        self.uniffiCloneHandle(),FfiConverterUInt64.lower(millis)
+                )
+            },
+            pollFunc: ffi_entrevoix_ffi_rust_future_poll_void,
+            completeFunc: ffi_entrevoix_ffi_rust_future_complete_void,
+            freeFunc: ffi_entrevoix_ffi_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: nil
+            
+        )
+}
+    
+
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceSleeper {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceSleeper = UniffiVTableCallbackInterfaceSleeper(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterTypeSleeper.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface Sleeper: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterTypeSleeper.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface Sleeper: handle missing in uniffiClone")
+            }
+        },
+        sleep: { (
+            uniffiHandle: UInt64,
+            millis: UInt64,
+            uniffiFutureCallback: @escaping UniffiForeignFutureCompleteVoid,
+            uniffiCallbackData: UInt64,
+            uniffiOutDroppedCallback: UnsafeMutablePointer<UniffiForeignFutureDroppedCallbackStruct>
+        ) in
+            let makeCall = {
+                () async throws -> () in
+                guard let uniffiObj = try? FfiConverterTypeSleeper.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return await uniffiObj.sleep(
+                     millis: try FfiConverterUInt64.lift(millis)
+                )
+            }
+
+            let uniffiHandleSuccess = { (returnValue: ()) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultVoid(
+                        callStatus: RustCallStatus()
+                    )
+                )
+            }
+            let uniffiHandleError = { (statusCode, errorBuf) in
+                uniffiFutureCallback(
+                    uniffiCallbackData,
+                    UniffiForeignFutureResultVoid(
+                        callStatus: RustCallStatus(code: statusCode, errorBuf: errorBuf)
+                    )
+                )
+            }
+            uniffiTraitInterfaceCallAsync(
+                makeCall: makeCall,
+                handleSuccess: uniffiHandleSuccess,
+                handleError: uniffiHandleError,
+                droppedCallback: uniffiOutDroppedCallback
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceSleeper> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceSleeper>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitSleeper() {
+    uniffi_entrevoix_ffi_fn_init_callback_vtable_sleeper(UniffiCallbackInterfaceSleeper.vtablePtr)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSleeper: FfiConverter {
+    fileprivate static let handleMap = UniffiHandleMap<Sleeper>()
+
+    typealias FfiType = UInt64
+    typealias SwiftType = Sleeper
+
+    public static func lift(_ handle: UInt64) throws -> Sleeper {
+        if ((handle & 1) == 0) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return SleeperImpl(unsafeFromHandle: handle)
+        } else {
+            // Swift-generated handle, get the object from the handle map
+            return try handleMap.remove(handle: handle)
+        }
+    }
+
+    public static func lower(_ value: Sleeper) -> UInt64 {
+         if let rustImpl = value as? SleeperImpl {
+             // Rust-implemented object.  Clone the handle and return it
+            return rustImpl.uniffiCloneHandle()
+         } else {
+            // Swift object, generate a new vtable handle and return that.
+            return handleMap.insert(obj: value)
+         }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Sleeper {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: Sleeper, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSleeper_lift(_ handle: UInt64) throws -> Sleeper {
+    return try FfiConverterTypeSleeper.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSleeper_lower(_ value: Sleeper) -> UInt64 {
+    return FfiConverterTypeSleeper.lower(value)
+}
+
+
+
+
+
+
 public protocol TextDelivery: AnyObject, Sendable {
     
     func copy(text: String) 
@@ -4384,6 +5644,26 @@ public struct PlatformServices {
      * Needed only for the m4a/AAC upload format.
      */
     public var uploadEncoder: AudioUploadEncoder?
+    /**
+     * Apple Speech; without it the Apple STT provider reports itself unavailable.
+     */
+    public var localSpeech: LocalSpeechProvider?
+    /**
+     * Foundation Models; without it the Apple cleanup provider reports itself unavailable.
+     */
+    public var localCleanup: LocalCleanupProvider?
+    /**
+     * Replaces the energy trimmer.
+     */
+    public var audioCaptureTrimmer: AudioCaptureTrimmer?
+    /**
+     * Replaces the system clock.
+     */
+    public var clock: Clock?
+    /**
+     * Replaces the tokio timer.
+     */
+    public var sleeper: Sleeper?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -4393,7 +5673,22 @@ public struct PlatformServices {
          */secrets: SecretStore, 
         /**
          * Needed only for the m4a/AAC upload format.
-         */uploadEncoder: AudioUploadEncoder?) {
+         */uploadEncoder: AudioUploadEncoder?, 
+        /**
+         * Apple Speech; without it the Apple STT provider reports itself unavailable.
+         */localSpeech: LocalSpeechProvider? = nil, 
+        /**
+         * Foundation Models; without it the Apple cleanup provider reports itself unavailable.
+         */localCleanup: LocalCleanupProvider? = nil, 
+        /**
+         * Replaces the energy trimmer.
+         */audioCaptureTrimmer: AudioCaptureTrimmer? = nil, 
+        /**
+         * Replaces the system clock.
+         */clock: Clock? = nil, 
+        /**
+         * Replaces the tokio timer.
+         */sleeper: Sleeper? = nil) {
         self.uiExecutor = uiExecutor
         self.recorder = recorder
         self.microphonePermission = microphonePermission
@@ -4401,6 +5696,11 @@ public struct PlatformServices {
         self.preferences = preferences
         self.secrets = secrets
         self.uploadEncoder = uploadEncoder
+        self.localSpeech = localSpeech
+        self.localCleanup = localCleanup
+        self.audioCaptureTrimmer = audioCaptureTrimmer
+        self.clock = clock
+        self.sleeper = sleeper
     }
 
     
@@ -4425,7 +5725,12 @@ public struct FfiConverterTypePlatformServices: FfiConverterRustBuffer {
                 logger: FfiConverterTypeLogger.read(from: &buf), 
                 preferences: FfiConverterTypePreferencesSource.read(from: &buf), 
                 secrets: FfiConverterTypeSecretStore.read(from: &buf), 
-                uploadEncoder: FfiConverterOptionTypeAudioUploadEncoder.read(from: &buf)
+                uploadEncoder: FfiConverterOptionTypeAudioUploadEncoder.read(from: &buf), 
+                localSpeech: FfiConverterOptionTypeLocalSpeechProvider.read(from: &buf), 
+                localCleanup: FfiConverterOptionTypeLocalCleanupProvider.read(from: &buf), 
+                audioCaptureTrimmer: FfiConverterOptionTypeAudioCaptureTrimmer.read(from: &buf), 
+                clock: FfiConverterOptionTypeClock.read(from: &buf), 
+                sleeper: FfiConverterOptionTypeSleeper.read(from: &buf)
         )
     }
 
@@ -4437,6 +5742,11 @@ public struct FfiConverterTypePlatformServices: FfiConverterRustBuffer {
         FfiConverterTypePreferencesSource.write(value.preferences, into: &buf)
         FfiConverterTypeSecretStore.write(value.secrets, into: &buf)
         FfiConverterOptionTypeAudioUploadEncoder.write(value.uploadEncoder, into: &buf)
+        FfiConverterOptionTypeLocalSpeechProvider.write(value.localSpeech, into: &buf)
+        FfiConverterOptionTypeLocalCleanupProvider.write(value.localCleanup, into: &buf)
+        FfiConverterOptionTypeAudioCaptureTrimmer.write(value.audioCaptureTrimmer, into: &buf)
+        FfiConverterOptionTypeClock.write(value.clock, into: &buf)
+        FfiConverterOptionTypeSleeper.write(value.sleeper, into: &buf)
     }
 }
 
@@ -6937,6 +8247,30 @@ fileprivate struct FfiConverterOptionData: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeAudioCaptureTrimmer: FfiConverterRustBuffer {
+    typealias SwiftType = AudioCaptureTrimmer?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeAudioCaptureTrimmer.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeAudioCaptureTrimmer.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeAudioUploadEncoder: FfiConverterRustBuffer {
     typealias SwiftType = AudioUploadEncoder?
 
@@ -6961,6 +8295,30 @@ fileprivate struct FfiConverterOptionTypeAudioUploadEncoder: FfiConverterRustBuf
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeClock: FfiConverterRustBuffer {
+    typealias SwiftType = Clock?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeClock.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeClock.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeCodexAccount: FfiConverterRustBuffer {
     typealias SwiftType = CodexAccount?
 
@@ -6977,6 +8335,78 @@ fileprivate struct FfiConverterOptionTypeCodexAccount: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeCodexAccount.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeLocalCleanupProvider: FfiConverterRustBuffer {
+    typealias SwiftType = LocalCleanupProvider?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeLocalCleanupProvider.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeLocalCleanupProvider.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeLocalSpeechProvider: FfiConverterRustBuffer {
+    typealias SwiftType = LocalSpeechProvider?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeLocalSpeechProvider.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeLocalSpeechProvider.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeSleeper: FfiConverterRustBuffer {
+    typealias SwiftType = Sleeper?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeSleeper.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeSleeper.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -7717,6 +9147,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_entrevoix_ffi_checksum_method_dictationpresenter_can_start() != 37616) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_entrevoix_ffi_checksum_method_audiocapturetrimmer_process_capture() != 61209) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_entrevoix_ffi_checksum_method_audiorecorder_start() != 32367) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -7738,6 +9171,21 @@ private let initializationResult: InitializationResult = {
     if (uniffi_entrevoix_ffi_checksum_method_audiouploadencoder_encode() != 23673) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_entrevoix_ffi_checksum_method_clock_now_millis() != 61098) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_entrevoix_ffi_checksum_method_localcleanupprovider_preflight() != 15893) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_entrevoix_ffi_checksum_method_localcleanupprovider_respond() != 60053) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_entrevoix_ffi_checksum_method_localspeechprovider_preflight() != 63449) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_entrevoix_ffi_checksum_method_localspeechprovider_transcribe() != 61490) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_entrevoix_ffi_checksum_method_logger_log() != 63380) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -7751,6 +9199,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_entrevoix_ffi_checksum_method_secretstore_save() != 19377) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_entrevoix_ffi_checksum_method_sleeper_sleep() != 20289) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_entrevoix_ffi_checksum_method_textdelivery_copy() != 34507) {
@@ -7781,15 +9232,20 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
 
+    uniffiCallbackInitAudioCaptureTrimmer()
     uniffiCallbackInitAudioRecorder()
     uniffiCallbackInitAudioUploadEncoder()
+    uniffiCallbackInitClock()
     uniffiCallbackInitCodexAuthorizationBrowser()
     uniffiCallbackInitConnectionTestPresenter()
     uniffiCallbackInitDictationPresenter()
+    uniffiCallbackInitLocalCleanupProvider()
+    uniffiCallbackInitLocalSpeechProvider()
     uniffiCallbackInitLogger()
     uniffiCallbackInitMicrophonePermission()
     uniffiCallbackInitPreferencesSource()
     uniffiCallbackInitSecretStore()
+    uniffiCallbackInitSleeper()
     uniffiCallbackInitTextDelivery()
     uniffiCallbackInitUiExecutor()
     return InitializationResult.ok

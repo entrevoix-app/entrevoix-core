@@ -33,3 +33,26 @@ impl SessionArbitrating for SessionArbiter {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Swift: SessionArbiterTests.swift:7 testOnlyOneLeaseIsActiveAndStaleReleaseIsIgnored
+    #[test]
+    fn only_one_lease_is_active_and_stale_release_is_ignored() {
+        let arbiter = SessionArbiter::new();
+        let first = arbiter.acquire(SessionKind::Dictation).unwrap();
+        assert!(arbiter.acquire(SessionKind::ConnectionTest).is_none());
+        arbiter.release(&SessionLease::new(SessionKind::Dictation));
+        assert!(arbiter.acquire(SessionKind::ConnectionTest).is_none());
+        arbiter.release(&first);
+        let second = arbiter.acquire(SessionKind::ConnectionTest).unwrap();
+        assert_eq!(second.kind, SessionKind::ConnectionTest);
+        arbiter.release(&first);
+        assert!(
+            arbiter.acquire(SessionKind::Dictation).is_none(),
+            "releasing an old lease twice leaves the new one held"
+        );
+    }
+}

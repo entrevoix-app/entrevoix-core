@@ -16,9 +16,10 @@ use entrevoix_core::ports::{
 
 use crate::codex::CodexAccount;
 use crate::ports::{
-    AudioRecorder, AudioUploadEncoder, CleanupRouter, Delivery, Log, Logger, MicrophonePermission,
-    Permission, PreferencesSource, Recorder, SecretStore, Secrets, SpeechRouter, TextDelivery,
-    UiExecutor, coordinator_runtime,
+    AudioCaptureTrimmer, AudioRecorder, AudioUploadEncoder, CleanupRouter, Clock, Delivery,
+    LocalCleanupProvider, LocalSpeechProvider, Log, Logger, MicrophonePermission, Permission,
+    PreferencesSource, Recorder, SecretStore, Secrets, Sleeper, SpeechRouter, TextDelivery,
+    Trimmer, UiExecutor, coordinator_runtime,
 };
 use crate::request::{make_dictation_request, make_transcription_request};
 use crate::types::{ConnectionTestState, DictationEvent, DictationSnapshot, DictationState};
@@ -48,6 +49,21 @@ pub struct PlatformServices {
     pub secrets: Arc<dyn SecretStore>,
     /// Needed only for the m4a/AAC upload format.
     pub upload_encoder: Option<Arc<dyn AudioUploadEncoder>>,
+    /// Apple Speech; without it the Apple STT provider reports itself unavailable.
+    #[uniffi(default = None)]
+    pub local_speech: Option<Arc<dyn LocalSpeechProvider>>,
+    /// Foundation Models; without it the Apple cleanup provider reports itself unavailable.
+    #[uniffi(default = None)]
+    pub local_cleanup: Option<Arc<dyn LocalCleanupProvider>>,
+    /// Replaces the energy trimmer.
+    #[uniffi(default = None)]
+    pub audio_capture_trimmer: Option<Arc<dyn AudioCaptureTrimmer>>,
+    /// Replaces the system clock.
+    #[uniffi(default = None)]
+    pub clock: Option<Arc<dyn Clock>>,
+    /// Replaces the tokio timer.
+    #[uniffi(default = None)]
+    pub sleeper: Option<Arc<dyn Sleeper>>,
 }
 
 struct Context {
@@ -85,8 +101,20 @@ impl Context {
             .unwrap_or_default()
     }
 
-    fn trimmer() -> Arc<dyn AudioCaptureTrimming> {
-        Arc::new(EnergyAudioCaptureTrimmer)
+    fn trimmer(&self) -> Arc<dyn AudioCaptureTrimming> {
+        match &self.services.audio_capture_trimmer {
+            Some(trimmer) => Arc::new(Trimmer(trimmer.clone())),
+            None => Arc::new(EnergyAudioCaptureTrimmer),
+        }
+    }
+
+    fn runtime(&self) -> app::CoordinatorRuntime {
+        let services = &self.services;
+        coordinator_runtime(
+            services.ui_executor.clone(),
+            services.clock.clone(),
+            services.sleeper.clone(),
+        )
     }
 }
 
@@ -104,6 +132,8 @@ pub struct DictationCoordinator {
     /// `None` once closed.
     presenter: Mutex<Option<Arc<dyn DictationPresenter>>>,
     shortcut: Mutex<Shortcut>,
+    /// The runtime clock, for the shortcut debounce.
+    clock: Arc<dyn app::Clock>,
 }
 
 #[uniffi::export]
@@ -122,21 +152,26 @@ impl DictationCoordinator {
         let arbiter = Arc::new(SessionArbiter::new());
         let dependencies = DictationDependencies {
             audio_recorder: Arc::new(Recorder(context.services.recorder.clone())),
-            audio_capture_trimmer: Context::trimmer(),
+            audio_capture_trimmer: context.trimmer(),
             microphone_permission: Arc::new(Permission(
                 context.services.microphone_permission.clone(),
             )),
             text_delivery: Arc::new(Delivery(text_delivery)),
-            transcriber: Arc::new(SpeechRouter::new(context.services.upload_encoder.clone())),
-            cleaner: Arc::new(CleanupRouter::new(codex)),
+            transcriber: Arc::new(SpeechRouter::new(
+                context.services.upload_encoder.clone(),
+                context.services.local_speech.clone(),
+            )),
+            cleaner: Arc::new(CleanupRouter::new(
+                codex,
+                context.services.local_cleanup.clone(),
+            )),
             logger: context.logger.clone(),
             session_arbiter: Some(arbiter.clone() as Arc<dyn SessionArbitrating>),
         };
+        let runtime = context.runtime();
         let coordinator = Arc::new(Self {
-            inner: app::DictationCoordinator::new(
-                dependencies,
-                coordinator_runtime(context.services.ui_executor.clone()),
-            ),
+            clock: runtime.clock.clone(),
+            inner: app::DictationCoordinator::new(dependencies, runtime),
             context,
             arbiter,
             presenter: Mutex::new(Some(presenter.clone())),
@@ -177,7 +212,7 @@ impl DictationCoordinator {
 
     /// The global shortcut was pressed (Swift `handleKeyDown`).
     pub fn key_down(&self) {
-        let now = Instant::now();
+        let now = self.clock.now();
         {
             let mut shortcut = self.shortcut.lock().unwrap_or_else(|p| p.into_inner());
             if shortcut.is_down {
@@ -330,18 +365,18 @@ impl ConnectionTestCoordinator {
         let context = Context::new(services);
         let dependencies = ConnectionTestDependencies {
             audio_recorder: Arc::new(Recorder(context.services.recorder.clone())),
-            audio_capture_trimmer: Context::trimmer(),
+            audio_capture_trimmer: context.trimmer(),
             microphone_permission: Arc::new(Permission(
                 context.services.microphone_permission.clone(),
             )),
-            transcriber: Arc::new(SpeechRouter::new(context.services.upload_encoder.clone())),
+            transcriber: Arc::new(SpeechRouter::new(
+                context.services.upload_encoder.clone(),
+                context.services.local_speech.clone(),
+            )),
             logger: context.logger.clone(),
             session_arbiter: Some(dictation.arbiter.clone() as Arc<dyn SessionArbitrating>),
         };
-        let inner = app::ConnectionTestCoordinator::new(
-            dependencies,
-            coordinator_runtime(context.services.ui_executor.clone()),
-        );
+        let inner = app::ConnectionTestCoordinator::new(dependencies, context.runtime());
         let on_event = presenter.clone();
         inner.set_on_event(Some(Arc::new(move |event| on_event.on_event(event))));
         inner.set_on_snapshot(Some(Arc::new(move |snapshot| {
@@ -396,17 +431,19 @@ impl ConnectionTestCoordinator {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::Duration;
 
     use entrevoix_core::domain::{
-        AudioInputStartResult, AudioUploadFormat, OutputMode, ProviderCatalogEntry,
+        AudioInputStartResult, AudioUploadFormat, CleanupTransformationSelection, OutputMode,
+        ProviderCapability, ProviderCatalogEntry, ProviderUnavailabilityReason,
         RemoteProviderProfile, TextDeliveryResult,
     };
 
     use super::*;
     use crate::codex::{CodexAuthorizationBrowser, CodexAuthorizationFailure};
     use crate::ports::UiJob;
-    use crate::types::{AudioInput, DictationFailure, EntrevoixError};
+    use crate::types::{AudioCaptureTrimResult, AudioInput, DictationFailure, EntrevoixError};
 
     #[derive(Default)]
     struct Fake {
@@ -419,6 +456,13 @@ mod tests {
         jobs: Mutex<std::collections::VecDeque<Arc<UiJob>>>,
         /// Threads that called the recorder and the presenter.
         callers: Mutex<Vec<std::thread::ThreadId>>,
+        /// What `stop` returns.
+        capture_path: Option<String>,
+        trimmed: Mutex<Vec<String>>,
+        clock_millis: AtomicU64,
+        sleeps: Mutex<Vec<u64>>,
+        /// Lets one pending sleep finish, advancing the clock by its duration.
+        wake_sleeper: tokio::sync::Notify,
     }
 
     impl Fake {
@@ -453,7 +497,7 @@ mod tests {
         fn stop(&self) -> Option<String> {
             self.called();
             *self.stop_count.lock().unwrap() += 1;
-            None
+            self.capture_path.clone()
         }
         fn cancel(&self) {}
         fn delete_last_capture(&self) {}
@@ -531,6 +575,51 @@ mod tests {
         }
     }
 
+    #[async_trait::async_trait]
+    impl AudioCaptureTrimmer for Fake {
+        async fn process_capture(
+            &self,
+            path: String,
+            _: Option<String>,
+            _: bool,
+            _: bool,
+        ) -> AudioCaptureTrimResult {
+            self.trimmed.lock().unwrap().push(path.clone());
+            AudioCaptureTrimResult::Unchanged { path }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl LocalSpeechProvider for Fake {
+        async fn preflight(&self, _: Option<String>) -> Result<(), EntrevoixError> {
+            Ok(())
+        }
+        async fn transcribe(
+            &self,
+            _: String,
+            _: Option<String>,
+            _: Vec<String>,
+        ) -> Result<String, EntrevoixError> {
+            // Two graphemes, four chars.
+            Ok("e\u{301}\u{1F44D}\u{1F3FD}".into())
+        }
+    }
+
+    impl Clock for Fake {
+        fn now_millis(&self) -> u64 {
+            self.clock_millis.load(Ordering::SeqCst)
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Sleeper for Fake {
+        async fn sleep(&self, millis: u64) {
+            self.sleeps.lock().unwrap().push(millis);
+            self.wake_sleeper.notified().await;
+            self.clock_millis.fetch_add(millis, Ordering::SeqCst);
+        }
+    }
+
     impl ConnectionTestPresenter for Fake {
         fn on_state(&self, _: ConnectionTestState) {}
         fn on_event(&self, _: ConnectionTestEvent) {}
@@ -545,7 +634,146 @@ mod tests {
             preferences: fake.clone(),
             secrets: fake.clone(),
             upload_encoder: Some(fake.clone()),
+            local_speech: None,
+            local_cleanup: None,
+            audio_capture_trimmer: None,
+            clock: None,
+            sleeper: None,
         }
+    }
+
+    /// Every optional port faked, except the local cleanup provider.
+    fn local_services(fake: &Arc<Fake>) -> PlatformServices {
+        PlatformServices {
+            local_speech: Some(fake.clone()),
+            audio_capture_trimmer: Some(fake.clone()),
+            clock: Some(fake.clone()),
+            sleeper: Some(fake.clone()),
+            ..services(fake)
+        }
+    }
+
+    fn apple_preferences(trigger_mode: TriggerMode) -> String {
+        let mut preferences = AppPreferences {
+            selected_stt_provider_id: Some(ProviderCatalogEntry::Apple.id()),
+            selected_ttt_provider_id: Some(ProviderCatalogEntry::Apple.id()),
+            provider_catalog: vec![ProviderCatalogEntry::Apple],
+            cleanup_enabled: true,
+            trigger_mode,
+            ..AppPreferences::default()
+        };
+        preferences.active_cleanup_selection = Some(CleanupTransformationSelection::Prompt(
+            AppPreferences::DEFAULT_CLEANUP_PROMPT_ID,
+        ));
+        serde_json::to_string(&preferences).unwrap()
+    }
+
+    #[test]
+    fn local_ports_transcribe_and_report_missing_local_cleanup() {
+        let fake = Arc::new(Fake {
+            permission_granted: true,
+            capture_path: Some("/tmp/capture.wav".into()),
+            ..Fake::default()
+        });
+        *fake.preferences.lock().unwrap() = apple_preferences(TriggerMode::Toggle);
+        let coordinator =
+            DictationCoordinator::new(local_services(&fake), fake.clone(), fake.clone(), None);
+        coordinator.start_recording();
+        wait_for(&fake, || {
+            coordinator.snapshot().state == DictationState::Recording
+        });
+        fake.clock_millis.fetch_add(250, Ordering::SeqCst);
+        coordinator.stop_recording();
+        wait_for(&fake, || !coordinator.snapshot().state.is_active());
+
+        assert_eq!(*fake.trimmed.lock().unwrap(), ["/tmp/capture.wav"]);
+        let logs = fake.logs.lock().unwrap();
+        assert!(logs.contains(&"Received 2 chars transcription".to_owned()));
+        assert!(
+            !logs
+                .iter()
+                .any(|log| log.contains("enhanced transcription"))
+        );
+        assert!(
+            fake.events
+                .lock()
+                .unwrap()
+                .contains(&DictationEvent::ProviderUnavailable {
+                    capability: ProviderCapability::Ttt,
+                    reason: ProviderUnavailabilityReason::UnsupportedDevice,
+                })
+        );
+        assert_eq!(coordinator.snapshot().state, DictationState::Idle);
+    }
+
+    #[test]
+    fn injected_clock_and_sleeper_drive_the_minimum_duration_and_the_watchdog() {
+        let fake = Arc::new(Fake {
+            permission_granted: true,
+            ..Fake::default()
+        });
+        *fake.preferences.lock().unwrap() = apple_preferences(TriggerMode::Toggle);
+        let coordinator =
+            DictationCoordinator::new(local_services(&fake), fake.clone(), fake.clone(), None);
+        let record = || {
+            coordinator.start_recording();
+            wait_for(&fake, || {
+                coordinator.snapshot().state == DictationState::Recording
+            });
+        };
+
+        record();
+        assert_eq!(*fake.sleeps.lock().unwrap(), [600_000]);
+        fake.clock_millis.fetch_add(249, Ordering::SeqCst);
+        coordinator.stop_recording();
+        wait_for(&fake, || !coordinator.snapshot().state.is_active());
+        assert_eq!(*fake.stop_count.lock().unwrap(), 0);
+        assert!(
+            fake.logs
+                .lock()
+                .unwrap()
+                .contains(&"Recording discarded: less than 250 ms".to_owned())
+        );
+
+        fake.events.lock().unwrap().clear();
+        record();
+        fake.wake_sleeper.notify_one();
+        wait_for(&fake, || !coordinator.snapshot().state.is_active());
+        assert_eq!(*fake.stop_count.lock().unwrap(), 1);
+        // `handle` stops before forwarding the timeout.
+        let events = fake.events.lock().unwrap();
+        assert_eq!(
+            events[..2],
+            [
+                DictationEvent::RecordingStarted,
+                DictationEvent::RecordingStopped
+            ]
+        );
+        assert!(events.contains(&DictationEvent::RecordingTimedOut));
+    }
+
+    #[test]
+    fn injected_clock_drives_the_shortcut_debounce() {
+        let fake = Arc::new(Fake {
+            permission_granted: true,
+            ..Fake::default()
+        });
+        *fake.preferences.lock().unwrap() = apple_preferences(TriggerMode::Toggle);
+        let coordinator =
+            DictationCoordinator::new(local_services(&fake), fake.clone(), fake.clone(), None);
+        coordinator.key_down();
+        wait_for(&fake, || {
+            coordinator.snapshot().state == DictationState::Recording
+        });
+        coordinator.key_up();
+        fake.clock_millis.fetch_add(149, Ordering::SeqCst);
+        coordinator.key_down();
+        coordinator.key_up();
+        assert_eq!(coordinator.snapshot().state, DictationState::Recording);
+        fake.clock_millis.fetch_add(150, Ordering::SeqCst);
+        coordinator.key_down();
+        wait_for(&fake, || !coordinator.snapshot().state.is_active());
+        assert_eq!(*fake.stop_count.lock().unwrap(), 1);
     }
 
     fn wait_for(fake: &Fake, condition: impl Fn() -> bool) {
