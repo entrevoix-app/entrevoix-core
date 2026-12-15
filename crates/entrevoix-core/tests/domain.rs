@@ -715,7 +715,7 @@ mod cleanup_workflow {
         );
     }
 
-    // Swift: App/CloudSyncLifecycleStoreTests.swift:405 testValidation
+    // Swift: CloudSyncLifecycleStoreTests.swift:405 testValidation
     #[test]
     fn workflow_with_a_missing_prompt_is_rejected_before_other_checks() {
         let known = CleanupPrompt::new("Clean", "sparkles", "Clean it");

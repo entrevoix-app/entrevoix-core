@@ -543,7 +543,7 @@ mod tests {
         );
     }
 
-    // Swift: App/CloudSyncLifecycleStoreTests.swift:288 testSelection
+    // Swift: CloudSyncLifecycleStoreTests.swift:288 testSelection
     #[test]
     fn remote_library_keeps_valid_selections_and_falls_back_otherwise() {
         use entrevoix_core::domain::{
@@ -626,7 +626,7 @@ mod tests {
         );
     }
 
-    // Swift: App/CloudSyncLifecycleStoreTests.swift:405 testValidation
+    // Swift: CloudSyncLifecycleStoreTests.swift:405 testValidation
     #[test]
     fn workflow_referencing_a_missing_prompt_is_rejected() {
         let prompt = fixture("cleanup_prompt.json");
