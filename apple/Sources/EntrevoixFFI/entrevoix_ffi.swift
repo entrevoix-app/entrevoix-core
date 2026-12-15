@@ -7070,6 +7070,16 @@ public func uniffiForeignFutureHandleCountEntrevoixFfi() -> Int {
     UNIFFI_FOREIGN_FUTURE_HANDLE_MAP.count
 }
 /**
+ * The entrevoix-ffi crate version, for checking that bindings and binary match.
+ */
+public func coreVersion() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_entrevoix_ffi_fn_func_core_version(uniffiCallStatus
+    )
+})
+}
+/**
  * Sample rate of every capture: recorders resample and downmix to 16 kHz mono.
  */
 public func captureSampleRate() -> UInt32  {
@@ -7258,6 +7268,9 @@ private let initializationResult: InitializationResult = {
     let scaffolding_contract_version = ffi_entrevoix_ffi_uniffi_contract_version()
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
+    }
+    if (uniffi_entrevoix_ffi_checksum_func_core_version() != 45039) {
+        return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_entrevoix_ffi_checksum_func_capture_sample_rate() != 44082) {
         return InitializationResult.apiChecksumMismatch

@@ -23,7 +23,8 @@ let package = Package(
         .target(
             name: "EntrevoixFFI",
             dependencies: ["EntrevoixCoreFFI"],
-            path: "apple/Sources/EntrevoixFFI"
+            path: "apple/Sources/EntrevoixFFI",
+            linkerSettings: [.linkedFramework("Security"), .linkedFramework("CoreFoundation")]
         ),
     ]
 )

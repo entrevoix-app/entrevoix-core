@@ -20,3 +20,9 @@ pub use ports::{
 };
 pub use preferences::*;
 pub use types::*;
+
+/// The entrevoix-ffi crate version, for checking that bindings and binary match.
+#[uniffi::export]
+pub fn core_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
