@@ -134,7 +134,8 @@ impl StopFixture {
     }
 }
 
-// Swift: ConnectionTestCoordinatorTests.swift::testFrozenFinishCompletesAndRetainsLegacyRequestPrecedence
+// Swift: Vendor/entrevoix-shared/Tests/EntrevoixCoreTests/Application/ConnectionTestCoordinatorTests.swift:7 testFrozenFinishCompletesAndRetainsLegacyRequestPrecedence
+// Swift: Tests/EntrevoixTests/Features/ConnectionTestCoordinatorTests.swift:8 testFrozenFinishCompletesAndRetainsLegacyRequestPrecedence
 #[tokio::test]
 async fn frozen_finish_completes_and_retains_legacy_request_precedence() {
     let invalid = TranscriptionRequest::new(
@@ -194,7 +195,8 @@ async fn frozen_finish_completes_and_retains_legacy_request_precedence() {
     }
 }
 
-// Swift: ConnectionTestCoordinatorTests.swift::testFrozenFinishWithoutRequestCancelsBeforeDurationValidationOnce
+// Swift: Vendor/entrevoix-shared/Tests/EntrevoixCoreTests/Application/ConnectionTestCoordinatorTests.swift:42 testFrozenFinishWithoutRequestCancelsBeforeDurationValidationOnce
+// Swift: Tests/EntrevoixTests/Features/ConnectionTestCoordinatorTests.swift:34 testFrozenFinishWithoutRequestCancelsBeforeDurationValidationOnce
 #[tokio::test]
 async fn frozen_finish_without_request_cancels_before_duration_validation_once() {
     for duration in [0.1, 1.0] {
@@ -233,7 +235,8 @@ async fn frozen_finish_without_request_cancels_before_duration_validation_once()
     }
 }
 
-// Swift: ConnectionTestCoordinatorTests.swift::testFrozenFinishIgnoresIdleAndPendingPermissionThenCompletesNewRecording
+// Swift: Vendor/entrevoix-shared/Tests/EntrevoixCoreTests/Application/ConnectionTestCoordinatorTests.swift:67 testFrozenFinishIgnoresIdleAndPendingPermissionThenCompletesNewRecording
+// Swift: Tests/EntrevoixTests/Features/ConnectionTestCoordinatorTests.swift:58 testFrozenFinishIgnoresIdleAndPendingPermissionThenCompletesNewRecording
 #[tokio::test]
 async fn frozen_finish_ignores_idle_and_pending_permission_then_completes_new_recording() {
     for supplied in [false, true] {
@@ -299,7 +302,8 @@ async fn frozen_finish_ignores_idle_and_pending_permission_then_completes_new_re
     }
 }
 
-// Swift: ConnectionTestCoordinatorTests.swift::testFrozenFinishHonorsExactMinimumDuration
+// Swift: Vendor/entrevoix-shared/Tests/EntrevoixCoreTests/Application/ConnectionTestCoordinatorTests.swift:109 testFrozenFinishHonorsExactMinimumDuration
+// Swift: Tests/EntrevoixTests/Features/ConnectionTestCoordinatorTests.swift:101 testFrozenFinishHonorsExactMinimumDuration
 #[tokio::test]
 async fn frozen_finish_honors_exact_minimum_duration() {
     for duration in [0.249, 0.250] {
@@ -336,7 +340,8 @@ async fn frozen_finish_honors_exact_minimum_duration() {
     }
 }
 
-// Swift: ConnectionTestCoordinatorTests.swift::testFrozenFinishLateTranscriptionPreservesReplacement
+// Swift: Vendor/entrevoix-shared/Tests/EntrevoixCoreTests/Application/ConnectionTestCoordinatorTests.swift:127 testFrozenFinishLateTranscriptionPreservesReplacement
+// Swift: Tests/EntrevoixTests/Features/ConnectionTestCoordinatorTests.swift:119 testFrozenFinishLateTranscriptionPreservesReplacement
 #[tokio::test]
 async fn frozen_finish_late_transcription_preserves_replacement() {
     for outcome in ["success", "failure"] {
@@ -344,7 +349,8 @@ async fn frozen_finish_late_transcription_preserves_replacement() {
     }
 }
 
-// Swift: ConnectionTestCoordinatorTests.swift::testFrozenFinishLateTrimmingPreservesReplacement
+// Swift: Vendor/entrevoix-shared/Tests/EntrevoixCoreTests/Application/ConnectionTestCoordinatorTests.swift:132 testFrozenFinishLateTrimmingPreservesReplacement
+// Swift: Tests/EntrevoixTests/Features/ConnectionTestCoordinatorTests.swift:124 testFrozenFinishLateTrimmingPreservesReplacement
 #[tokio::test]
 async fn frozen_finish_late_trimming_preserves_replacement() {
     for outcome in ["unchanged", "trimmed", "noSpeech"] {
@@ -352,7 +358,8 @@ async fn frozen_finish_late_trimming_preserves_replacement() {
     }
 }
 
-// Swift: ConnectionTestCoordinatorTests.swift::testFrozenFinishReentrantTerminalCallbacksPreserveReplacement
+// Swift: Vendor/entrevoix-shared/Tests/EntrevoixCoreTests/Application/ConnectionTestCoordinatorTests.swift:137 testFrozenFinishReentrantTerminalCallbacksPreserveReplacement
+// Swift: Tests/EntrevoixTests/Features/ConnectionTestCoordinatorTests.swift:129 testFrozenFinishReentrantTerminalCallbacksPreserveReplacement
 #[tokio::test]
 async fn frozen_finish_reentrant_terminal_callbacks_preserve_replacement() {
     for boundary in [
@@ -361,6 +368,7 @@ async fn frozen_finish_reentrant_terminal_callbacks_preserve_replacement() {
         "noSpeechSnapshot",
         "succeeded",
         "failed",
+        "noSpeechFailed",
     ] {
         assert_reentrant_callback(boundary, true).await;
     }
@@ -707,7 +715,7 @@ async fn assert_reentrant_callback(boundary: &'static str, frozen_stop: bool) {
             "recordingStarted" => Some(ConnectionTestEvent::RecordingStarted),
             "recordingStopped" => Some(ConnectionTestEvent::RecordingStopped),
             "succeeded" => Some(ConnectionTestEvent::Succeeded),
-            "failed" => Some(ConnectionTestEvent::Failed),
+            "failed" | "noSpeechFailed" => Some(ConnectionTestEvent::Failed),
             _ => None,
         };
         Arc::new(move |event| {
@@ -759,7 +767,7 @@ async fn assert_reentrant_callback(boundary: &'static str, frozen_stop: bool) {
             if fixture.transcriber.calls().len() == 1 {
                 fixture.transcriber.succeed("late");
             }
-        } else if boundary == "noSpeechSnapshot" {
+        } else if ["noSpeechSnapshot", "noSpeechFailed"].contains(&boundary) {
             fixture.wait_for_a(true).await;
             fixture
                 .trimmer

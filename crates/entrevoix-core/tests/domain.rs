@@ -457,7 +457,8 @@ mod provider_configuration {
         configuration.endpoint_url().map(|url| url.to_string())
     }
 
-    // Swift: ProviderConfigurationTests.swift::testNormalizesKnownOpenAIRoutes
+    // Swift: Vendor/entrevoix-shared/Tests/EntrevoixCoreTests/Domain/ProviderConfigurationTests.swift:18 testNormalizesKnownOpenAIRoutes
+    // Swift: Tests/EntrevoixCoreTests/Domain/ProviderConfigurationTests.swift:6 testNormalizesKnownOpenAIRoutes
     #[test]
     fn normalizes_known_openai_routes() {
         let cases = [
@@ -482,7 +483,8 @@ mod provider_configuration {
         }
     }
 
-    // Swift: ProviderConfigurationTests.swift::testDoesNotDuplicateVersionOrExistingRoute
+    // Swift: Vendor/entrevoix-shared/Tests/EntrevoixCoreTests/Domain/ProviderConfigurationTests.swift:37 testDoesNotDuplicateVersionOrExistingRoute
+    // Swift: Tests/EntrevoixCoreTests/Domain/ProviderConfigurationTests.swift:25 testDoesNotDuplicateVersionOrExistingRoute
     #[test]
     fn does_not_duplicate_version_or_existing_route() {
         assert_eq!(
@@ -499,7 +501,8 @@ mod provider_configuration {
         );
     }
 
-    // Swift: ProviderConfigurationTests.swift::testCustomPathIsKeptOutsideV1
+    // Swift: Vendor/entrevoix-shared/Tests/EntrevoixCoreTests/Domain/ProviderConfigurationTests.swift:55 testCustomPathIsKeptOutsideV1
+    // Swift: Tests/EntrevoixCoreTests/Domain/ProviderConfigurationTests.swift:43 testCustomPathIsKeptOutsideV1
     #[test]
     fn custom_path_is_kept_outside_v1() {
         assert_eq!(
@@ -508,7 +511,8 @@ mod provider_configuration {
         );
     }
 
-    // Swift: ProviderConfigurationTests.swift::testRejectsInvalidBaseURLs
+    // Swift: Vendor/entrevoix-shared/Tests/EntrevoixCoreTests/Domain/ProviderConfigurationTests.swift:66 testRejectsInvalidBaseURLs
+    // Swift: Tests/EntrevoixCoreTests/Domain/ProviderConfigurationTests.swift:54 testRejectsInvalidBaseURLs
     #[test]
     fn rejects_invalid_base_urls() {
         for base_url in ["", "api.example.com", "ftp://example.com"] {
@@ -516,7 +520,8 @@ mod provider_configuration {
         }
     }
 
-    // Swift: ProviderConfigurationTests.swift::testProviderDefaults
+    // Swift: Vendor/entrevoix-shared/Tests/EntrevoixCoreTests/Domain/ProviderConfigurationTests.swift:78 testProviderDefaults
+    // Swift: Tests/EntrevoixCoreTests/Domain/ProviderConfigurationTests.swift:66 testProviderDefaults
     #[test]
     fn provider_defaults() {
         assert_eq!(
@@ -564,7 +569,8 @@ mod provider_configuration {
         );
     }
 
-    // Swift: ProviderConfigurationTests.swift::testValidationIssuesAreStableAndOrdered
+    // Swift: Vendor/entrevoix-shared/Tests/EntrevoixCoreTests/Domain/ProviderConfigurationTests.swift:101 testValidationIssuesAreStableAndOrdered
+    // Swift: Tests/EntrevoixCoreTests/Domain/ProviderConfigurationTests.swift:71 testValidationIssuesAreStableAndOrdered
     #[test]
     fn validation_issues_are_stable_and_ordered() {
         let mut configuration =
@@ -582,7 +588,8 @@ mod provider_configuration {
         );
     }
 
-    // Swift: ProviderConfigurationTests.swift::testValidationAuthenticationModes
+    // Swift: Vendor/entrevoix-shared/Tests/EntrevoixCoreTests/Domain/ProviderConfigurationTests.swift:109 testValidationAuthenticationModes
+    // Swift: Tests/EntrevoixCoreTests/Domain/ProviderConfigurationTests.swift:79 testValidationAuthenticationModes
     #[test]
     fn validation_authentication_modes() {
         let base = ProviderConfiguration::new("Test", "https://example.com", "responses", "model");
