@@ -60,4 +60,13 @@ final class BridgeTests: XCTestCase {
         let decoded = try JSONDecoder().decode(AppPreferences.self, from: Data(snapshot.preferencesJson().utf8))
         XCTAssertEqual(decoded.triggerMode, .toggle)
     }
+
+    func testNativeErrorsMapOntoTheFFIError() {
+        XCTAssertEqual(CancellationError().bridgedFFIError, .Cancelled)
+        XCTAssertEqual(
+            ProviderUnavailableError(capability: .stt, reason: .missingAPIKey).bridgedFFIError,
+            .ProviderUnavailable(capability: .stt, reason: .missingApiKey)
+        )
+        XCTAssertEqual(StubError.failure.bridgedFFIError, .Failed(message: .verbatim("Visible failure"), logMessage: "Safe failure"))
+    }
 }
