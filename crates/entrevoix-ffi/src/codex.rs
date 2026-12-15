@@ -155,7 +155,15 @@ impl CodexCallbackRequest {
 pub struct CodexAccount {
     pub(crate) vault: Arc<CodexCredentialVault>,
     authenticator: Arc<dyn CodexAuthenticating>,
-    connecting: Mutex<Option<tokio::task::AbortHandle>>,
+    connecting: Mutex<Connecting>,
+}
+
+/// The running login: `id` grows with every `connect` and `cancel_connect`, so a login
+/// that is no longer the latest can neither register itself nor save.
+#[derive(Default)]
+struct Connecting {
+    id: u64,
+    handle: Option<tokio::task::AbortHandle>,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -176,16 +184,26 @@ impl CodexAccount {
     /// Dropping the future or `cancel_connect` cancels it with `Cancelled`, which drops the
     /// pending `authorize` call. A login that a disconnect overtook saves nothing.
     pub async fn connect(self: Arc<Self>) -> Result<(), EntrevoixError> {
-        self.cancel_connect();
-        let generation = self.vault.generation();
+        // Under the lock, so an older login can no longer save once this one read the generation.
+        let (id, generation) = {
+            let connecting = self.cancel_locked();
+            (connecting.id, self.vault.generation())
+        };
         let account = self.clone();
         let task = async move {
             let credentials = account.authenticator.connect().await?;
+            let connecting = account.connecting();
+            if connecting.id != id {
+                return Err(EntrevoixError::Cancelled);
+            }
             Ok(account.vault.save_if_generation(&credentials, generation)?)
         };
         on_runtime_abortable(task, |handle| {
-            if let Some(previous) = self.connecting().replace(handle) {
-                previous.abort();
+            let mut connecting = self.connecting();
+            if connecting.id == id {
+                connecting.handle = Some(handle);
+            } else {
+                handle.abort();
             }
         })
         .await
@@ -193,9 +211,7 @@ impl CodexAccount {
 
     /// Cancels the running `connect`, if any.
     pub fn cancel_connect(&self) {
-        if let Some(handle) = self.connecting().take() {
-            handle.abort();
-        }
+        drop(self.cancel_locked());
     }
 
     pub async fn is_connected(&self) -> Result<bool, EntrevoixError> {
@@ -226,7 +242,17 @@ impl CodexAccount {
         }
     }
 
-    fn connecting(&self) -> std::sync::MutexGuard<'_, Option<tokio::task::AbortHandle>> {
+    /// Aborts the running login and retires its id; returns the still-held lock.
+    fn cancel_locked(&self) -> std::sync::MutexGuard<'_, Connecting> {
+        let mut connecting = self.connecting();
+        connecting.id = connecting.id.wrapping_add(1);
+        if let Some(handle) = connecting.handle.take() {
+            handle.abort();
+        }
+        connecting
+    }
+
+    fn connecting(&self) -> std::sync::MutexGuard<'_, Connecting> {
         self.connecting
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -454,6 +480,29 @@ mod tests {
         ));
         assert!(store.last_saved().is_none());
         assert!(!account.is_connected().await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_newer_connect_cancels_the_older_one_and_saves() {
+        let authenticator = Arc::new(GatedAuthenticator::default());
+        let store = Arc::new(StoreSpy::default());
+        let account = Arc::new(CodexAccount::with_authenticator(
+            store.clone(),
+            authenticator.clone(),
+        ));
+        let older = tokio::spawn(account.clone().connect());
+        wait_until(&authenticator.started).await;
+        authenticator.started.store(false, Ordering::SeqCst);
+        let newer = tokio::spawn(account.clone().connect());
+
+        assert!(matches!(
+            older.await.unwrap(),
+            Err(EntrevoixError::Cancelled)
+        ));
+        wait_until(&authenticator.started).await;
+        authenticator.release.notify_one();
+        newer.await.unwrap().unwrap();
+        assert!(account.is_connected().await.unwrap());
     }
 
     #[tokio::test]
