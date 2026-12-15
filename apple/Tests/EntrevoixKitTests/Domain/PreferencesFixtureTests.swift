@@ -107,3 +107,33 @@ private struct MintedIDMatcher {
         }
     }
 }
+
+/// The bridge falls back to the unchanged value on error, so each new rule is checked to act.
+final class CoreRuleBridgeTests: XCTestCase {
+    func testResetRestoresTheLocalizedDefaultPrompt() {
+        var preferences = AppPreferences(cleanupPrompts: [
+            CleanupPrompt(name: "Custom", systemImageName: "sparkles", instructions: "Keep wording"),
+        ])
+        preferences.resetCleanupLibrary(localizedDefaultPrompt: "Nettoie.")
+        XCTAssertEqual(preferences.cleanupPrompts.map(\.id), [AppPreferences.defaultCleanupPromptID])
+        XCTAssertEqual(preferences.cleanupPrompts.first?.instructions, "Nettoie.")
+        XCTAssertEqual(preferences.activeCleanupSelection, .prompt(AppPreferences.defaultCleanupPromptID))
+    }
+
+    func testAnEmptyRemoteLibraryClearsTheSelectionAndDisablesCleanup() {
+        var preferences = AppPreferences(
+            providerCatalog: [.codex(CodexProviderProfile())],
+            selectedTTTProviderID: .codex,
+            cleanupEnabled: true
+        )
+        XCTAssertTrue(preferences.cleanupEnabled)
+        preferences.applyRemoteCleanupLibrary(CleanupLibrary(prompts: [], workflows: []))
+        XCTAssertNil(preferences.activeCleanupSelection)
+        XCTAssertFalse(preferences.cleanupEnabled)
+    }
+
+    func testCodexDefaultModelComesFromTheCore() {
+        XCTAssertEqual(CodexModel.allCases.first, CodexProviderProfile().model)
+        XCTAssertEqual(CodexProviderProfile().model, .gpt56Luna)
+    }
+}
