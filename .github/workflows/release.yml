@@ -1,0 +1,123 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release, semver without the leading v (must equal the workspace version in Cargo.toml)
+        required: true
+        type: string
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-26
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+      TAG: v${{ inputs.version }}
+      ZIP: EntrevoixCoreFFI.xcframework.zip
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Refuse unless run from main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Releases run only from main (got $GITHUB_REF)"
+          exit 1
+
+      - uses: actions/checkout@v7
+
+      - name: Check version and tag
+        run: |
+          echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$' \
+            || { echo "::error::'$VERSION' is not semver without a leading v"; exit 1; }
+          workspace=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          [ "$VERSION" = "$workspace" ] \
+            || { echo "::error::Input $VERSION does not match Cargo.toml workspace version $workspace"; exit 1; }
+          # --exit-code returns 2 when the ref is missing; anything else is an error or an existing tag.
+          rc=0; git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null || rc=$?
+          [ "$rc" = 2 ] || { echo "::error::Tag $TAG already exists or the remote check failed ($rc)"; exit 1; }
+
+      - name: Install the pinned toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+
+      - run: cargo test --workspace --locked
+
+      - name: Build the xcframework
+        run: scripts/build-xcframework.sh
+
+      - name: Committed bindings match the build
+        run: git diff --exit-code apple/Sources/EntrevoixFFI
+
+      - name: Zip and checksum
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent target/apple/EntrevoixCoreFFI.xcframework "$ZIP"
+          sum=$(swift package compute-checksum "$ZIP")
+          echo "$sum" | grep -Eqx '[0-9a-f]{64}' || { echo "::error::Bad checksum '$sum'"; exit 1; }
+          echo "CHECKSUM=$sum" >> "$GITHUB_ENV"
+
+      - name: Pin Package.swift to the release asset
+        run: |
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$ZIP"
+          for name in releaseURL releaseChecksum; do
+            [ "$(grep -c "^let $name = " Package.swift)" = 1 ] \
+              || { echo "::error::Expected exactly one 'let $name = ' line in Package.swift"; exit 1; }
+          done
+          sed -i '' \
+            -e "s|^let releaseURL = .*|let releaseURL = \"$url\"|" \
+            -e "s|^let releaseChecksum = .*|let releaseChecksum = \"$CHECKSUM\"|" \
+            Package.swift
+          [ "$(grep -cFx "let releaseURL = \"$url\"" Package.swift)" = 1 ]
+          [ "$(grep -cFx "let releaseChecksum = \"$CHECKSUM\"" Package.swift)" = 1 ]
+          git diff --stat -- Package.swift
+          [ "$(git diff --numstat -- Package.swift)" = "$(printf '2\t2\tPackage.swift')" ]
+
+      - name: Commit, push to main and tag
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore(release): $TAG" -- Package.swift
+          git push origin HEAD:main
+          git tag "$TAG"
+          git push origin "refs/tags/$TAG"
+
+      - name: Publish the GitHub release
+        run: |
+          gh release create "$TAG" "$ZIP" --verify-tag --title "$TAG" --notes "EntrevoixCoreFFI $TAG for Apple platforms.
+
+          Add it with Swift Package Manager:
+
+          \`\`\`swift
+          .package(url: \"https://github.com/$GITHUB_REPOSITORY.git\", exact: \"$VERSION\")
+          \`\`\`
+
+          Then depend on the \`EntrevoixFFI\` product. The binary checksum is \`$CHECKSUM\`."
+
+      - name: Consumer smoke check
+        run: |
+          dir=$(mktemp -d)
+          mkdir -p "$dir/Sources/Smoke"
+          cat > "$dir/Package.swift" <<EOF
+          // swift-tools-version: 6.2
+          import PackageDescription
+
+          let package = Package(
+              name: "Smoke",
+              platforms: [.macOS(.v26)],
+              dependencies: [
+                  .package(url: "https://github.com/$GITHUB_REPOSITORY.git", exact: "$VERSION")
+              ],
+              targets: [
+                  .executableTarget(
+                      name: "Smoke",
+                      dependencies: [.product(name: "EntrevoixFFI", package: "entrevoix-core")]
+                  )
+              ]
+          )
+          EOF
+          printf 'import EntrevoixFFI\n\nprint("EntrevoixFFI imported")\n' > "$dir/Sources/Smoke/main.swift"
+          swift build --package-path "$dir"
