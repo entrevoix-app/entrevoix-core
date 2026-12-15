@@ -28,15 +28,26 @@ public struct CleanupPromptExport: Codable, Equatable, Sendable {
         Data(try cleanupPromptsExport(promptsJson: FFIJSON.encode(prompts)).utf8)
     }
 
+    /// The core validates the file; Swift only decodes the values it accepted.
     public static func decodedJSON(_ data: Data) throws(CleanupPromptImportError) -> Self {
-        let exported: Self
+        guard let json = String(data: data, encoding: .utf8) else { throw .invalidFile }
         do {
-            exported = try JSONDecoder().decode(Self.self, from: data)
+            // Importing into an empty library runs the core's format and version checks.
+            _ = try cleanupPromptsImport(exportJson: json, existingPromptsJson: "[]")
+        } catch let error as CleanupPromptImportFailure {
+            switch error {
+            case .UnreadableFile: throw .unreadableFile
+            case .InvalidFile: throw .invalidFile
+            case .UnsupportedFormat: throw .unsupportedFormat
+            case .UnsupportedVersion: throw .unsupportedVersion
+            }
         } catch {
             throw .invalidFile
         }
-        guard exported.format == formatIdentifier else { throw .unsupportedFormat }
-        guard exported.version == currentVersion else { throw .unsupportedVersion }
-        return exported
+        do {
+            return try JSONDecoder().decode(Self.self, from: data)
+        } catch {
+            throw .invalidFile
+        }
     }
 }
